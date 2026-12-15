@@ -1,0 +1,57 @@
+# MonProf : à installer sur ZimaOS (App Store > Installer une application personnalisée > Importer).
+# Avant d'installer : remplacer CHANGEZ-MOI par un code d'accès d'au moins 8 caractères.
+name: monprof
+services:
+  monprof:
+    image: ghcr.io/cedwik/monprof:latest
+    container_name: monprof
+    restart: unless-stopped
+    ports:
+      - "18490:8490"
+    environment:
+      MONPROF_CODE: "CHANGEZ-MOI"
+      TZ: Europe/Brussels
+    volumes:
+      - /DATA/AppData/monprof:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    x-casaos:
+      ports:
+        - container: "8490"
+          description:
+            fr_FR: Site MonProf
+            en_US: MonProf website
+      envs:
+        - container: MONPROF_CODE
+          description:
+            fr_FR: Code d'accès du site (8 caractères au moins)
+            en_US: Website access code (at least 8 characters)
+      volumes:
+        - container: /data
+          description:
+            fr_FR: Leçons, points à travailler et cartes de révision
+            en_US: Lessons, weak points and review cards
+x-casaos:
+  architectures: [amd64]
+  main: monprof
+  category: Utilities
+  author: Cedwik
+  developer: Cedwik
+  icon: https://raw.githubusercontent.com/Cedwik/Monprof/main/web/icone-192.png
+  title:
+    fr_FR: MonProf
+    en_US: MonProf
+  tagline:
+    fr_FR: Mon évolution en anglais
+    en_US: My progress in English
+  description:
+    fr_FR: Suivi des leçons d'anglais (appris, à travailler, révisions), joignable par Tailscale.
+    en_US: English lessons tracker, reached through Tailscale.
+  port_map: "18490"
+  scheme: http
+  index: /

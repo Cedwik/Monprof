@@ -1,0 +1,24 @@
+[package]
+name = "monprof-serveur"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Versions fixées (consigne du projet) ; Cargo.lock est versionné.
+[dependencies]
+tiny_http = "=0.12.0"
+serde = { version = "=1.0.219", features = ["derive"] }
+serde_json = "=1.0.140"
+ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
+getrandom = "=0.2.15"
+sha2 = "=0.10.8"
+
+# tiny_http 0.12.0 avec le correctif local repris d'Aux Fourneaux (vendor/tiny_http/src/util/equal_reader.rs) :
+# un Content-Length énorme faisait réserver toute la mémoire annoncée et arrêtait le serveur.
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

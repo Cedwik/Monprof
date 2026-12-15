@@ -1,0 +1,9 @@
+# Dépôt public : ni clé de signature, ni données, ni fichiers fabriqués
+*.jks
+*.keystore
+serveur/target/
+android/build/
+android/out/
+__pycache__/
+.env
+data/

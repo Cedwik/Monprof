@@ -1,0 +1,20 @@
+{
+  "monprof": 1,
+  "date": "2026-12-15",
+  "duree_min": 35,
+  "niveau": "A2",
+  "theme": "Au restaurant",
+  "resume": "Commander un repas, demander l'addition, parler de ce qu'on a mangé hier.",
+  "appris": [
+    { "type": "vocabulaire", "en": "the bill", "fr": "l'addition", "exemple": "Can I have the bill, please?", "note": "" },
+    { "type": "vocabulaire", "en": "a starter", "fr": "une entrée", "exemple": "I'd like the soup as a starter.", "note": "" },
+    { "type": "expression", "en": "I'd like…", "fr": "Je voudrais…", "exemple": "I'd like a table for two.", "note": "Plus poli que « I want »." },
+    { "type": "grammaire", "en": "Past simple of irregular verbs", "fr": "Prétérit des verbes irréguliers", "exemple": "I ate fish yesterday.", "note": "" }
+  ],
+  "a_travailler": [
+    { "sujet": "Present perfect ou prétérit", "detail": "Avec une date passée précise (yesterday, last week), on met le prétérit.", "erreur": "I have eaten fish yesterday", "correction": "I ate fish yesterday", "gravite": 3 },
+    { "sujet": "Prononciation de « th »", "detail": "La langue entre les dents.", "erreur": "", "correction": "", "gravite": 1 }
+  ],
+  "acquis": [],
+  "notes": { "comprehension": 3, "expression": 2, "grammaire": 2, "vocabulaire": 3, "prononciation": 2 }
+}
