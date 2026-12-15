@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MonProf : aucune permission. L'appli ne va pas sur internet et ne lit que les fichiers qu'on lui ouvre. -->
+<!-- MonProf : pas d'internet ; l'appli ne lit que les fichiers qu'on lui ouvre. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.monprof.app">
+    <!-- Seule permission : le micro, pour le mode « Répéter ». Demandée au premier usage, utilisée seulement pendant qu'on répète ; rien n'est enregistré. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Pour trouver la voix et la reconnaissance vocale du téléphone -->
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
     <application
         android:label="MonProf"
         android:icon="@mipmap/ic_launcher"

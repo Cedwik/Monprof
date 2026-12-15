@@ -208,6 +208,13 @@ impl Data {
         ordre.into_iter().filter_map(|k| map.remove(&k)).collect()
     }
 
+    /// Toutes les cartes dans l'ordre : phrases du prof, puis expressions et mots ; les plus récentes d'abord.
+    pub fn toutes_cartes(&self) -> Value {
+        let mut c = self.liste_cartes();
+        c.sort_by(|a, b| b.phrase.cmp(&a.phrase).then(b.date.cmp(&a.date)));
+        json!({ "cartes": c.iter().map(|c| json!({ "cle": c.cle, "phrase": c.phrase, "type": c.genre, "recto": c.recto, "verso": c.verso, "note": c.note })).collect::<Vec<_>>() })
+    }
+
     fn due(&self, c: &Carte, jour: &str) -> bool {
         self.cartes.get(&c.cle).is_none_or(|e| e.du.as_str() <= jour)
     }

@@ -13,7 +13,7 @@ Mon évolution en anglais, à partir des bilans que mon prof (un projet Claude) 
 ## Contenu
 
 - `coeur/` : le cœur (Rust), commun à l'appli et au site : lecture des bilans, points à bosser, révisions.
-- `android/` : l'appli Android (interface Kotlin, pont `android/rust` vers le cœur). Aucune permission, pas d'internet : les données restent sur le téléphone.
+- `android/` : l'appli Android (interface Kotlin, pont `android/rust` vers le cœur). Pas d'internet : les données restent sur le téléphone. Voix anglaise et mode « Répéter » sur l'appareil ; une seule permission, le micro.
 - `serveur/` + `web/` : le site (serveur Rust, pages sans bibliothèque externe). L'appli affiche les mêmes pages.
 - `.github/workflows/publier.yml` : à chaque envoi sur `main`, contrôles, image du site `ghcr.io/cedwik/monprof`, et fabrication de l'APK.
 - `zimaos-app.yaml` : installation du site sur ZimaOS, port **18490**. Remplacer `CHANGEZ-MOI` par un code d'au moins 8 caractères.

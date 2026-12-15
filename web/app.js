@@ -4,7 +4,7 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 const SVG = 'http://www.w3.org/2000/svg';
-const S = { data: null, filtre: '', cherche: '', rev: null, recu: '' };
+const S = { data: null, filtre: '', cherche: '', rev: null, rep: null, recu: '' };
 /* Dans l'appli Android, le cœur Rust est appelé directement (pas de réseau, pas de connexion). */
 const NATIF = typeof window.MonProfNative !== 'undefined';
 
@@ -33,6 +33,8 @@ const ICONS = {
   cartes: 'M7 4h11a2 2 0 0 1 2 2v11M4 8h12v12H4z', plus: 'M12 5v14M5 12h14',
   roue: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M16 4v4M8 10v4M18 16v4',
   retour: 'M15 5l-7 7 7 7',
+  son: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',
+  micro: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4',
 };
 const icon = n => s('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: ICONS[n] }));
 
@@ -63,6 +65,10 @@ async function api(method, url, body) {
   if (!r.ok) throw new Error(j.erreur || 'Le serveur a refusé.');
   return j;
 }
+
+/* Voix du téléphone (appli seulement) : lit une phrase en anglais. */
+const parler = (texte, lent) => { if (NATIF) window.MonProfNative.parler(String(texte), !!lent); };
+const boutonSon = texte => NATIF ? h('button', { class: 'icon-btn son', type: 'button', 'aria-label': 'Écouter', onclick: ev => { ev.preventDefault(); ev.stopPropagation(); parler(texte); } }, icon('son')) : null;
 
 let toastTimer = 0;
 function toast(msg) {
@@ -174,12 +180,12 @@ function shell(titre, ...contenu) {
   const e = S.data ? S.data.evolution : {};
   const tab = ([id, nom, ic]) => {
     const n = id === 'bosser' ? e.aTravailler : id === 'reviser' ? e.dues : 0;
-    return h('a', { href: '#/' + id, class: r === id ? 'on' : '', 'aria-current': r === id ? 'page' : null }, icon(ic), h('span', { text: nom }), n ? h('span', { class: 'pastille', text: n > 99 ? '99+' : String(n) }) : null);
+    return h('a', { href: '#/' + id, class: r === id || (id === 'reviser' && r === 'repeter') ? 'on' : '', 'aria-current': r === id ? 'page' : null }, icon(ic), h('span', { text: nom }), n ? h('span', { class: 'pastille', text: n > 99 ? '99+' : String(n) }) : null);
   };
-  const secondaire = r === 'ajouter' || r === 'reglages';
+  const secondaire = r === 'ajouter' || r === 'reglages' || r === 'repeter';
   $('#app').replaceChildren(h('div', { class: 'shell' },
     h('header', { class: 'top' },
-      secondaire ? h('a', { class: 'icon-btn', href: '#/', 'aria-label': 'Retour' }, icon('retour')) : null,
+      secondaire ? h('a', { class: 'icon-btn', href: r === 'repeter' ? '#/reviser' : '#/', 'aria-label': 'Retour' }, icon('retour')) : null,
       h('h1', { text: titre }),
       secondaire ? null : h('a', { class: 'icon-btn', href: '#/reglages', 'aria-label': 'Réglages' }, icon('roue'))),
     h('main', { class: 'stack' }, ...contenu)),
@@ -192,7 +198,8 @@ async function charger() { S.data = await api('GET', '/api/tout?jour=' + today()
 function render() {
   const r = route();
   if (r !== 'reviser') S.rev = null;
-  ({ '': vueEvolution, appris: vueAppris, bosser: vueBosser, reviser: vueReviser, ajouter: vueAjouter, reglages: vueReglages }[r] || vueEvolution)();
+  if (r !== 'repeter') { S.rep = null; if (NATIF) window.MonProfNative.arreterVoix(); }
+  ({ '': vueEvolution, appris: vueAppris, bosser: vueBosser, reviser: vueReviser, repeter: vueRepeter, ajouter: vueAjouter, reglages: vueReglages }[r] || vueEvolution)();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', () => { if (S.data) render(); });
@@ -248,7 +255,7 @@ function vueEvolution() {
 
 function ligneItem(it, date) {
   return h('div', { class: 'item' },
-    h('div', { class: 'row' }, h('span', { class: 'en grow', text: it.en || it.fr, lang: it.en ? 'en' : 'fr' }), h('span', { class: 'tag', text: TYPES[it.type] || it.type }), date ? h('span', { class: 'small muted', text: fr(date, true) }) : null),
+    h('div', { class: 'row' }, h('span', { class: 'en grow', text: it.en || it.fr, lang: it.en ? 'en' : 'fr' }), it.en ? boutonSon(it.en) : null, h('span', { class: 'tag', text: TYPES[it.type] || it.type }), date ? h('span', { class: 'small muted', text: fr(date, true) }) : null),
     it.en && it.fr ? h('div', { text: it.fr }) : null,
     it.exemple ? h('div', { class: 'ex', text: it.exemple, lang: 'en' }) : null,
     it.note ? h('div', { class: 'small muted', text: it.note }) : null);
@@ -343,7 +350,7 @@ async function vueReviser() {
       R.fait ? h('p', { text: `${pluriel(R.bon, 'carte sue', 'cartes sues')} du premier coup, ${R.rate} à revoir.` }) : h('p', { class: 'muted', text: `Les ${R.total} cartes sont à jour. Revenez demain.` }),
       R.fait && reste > 0 ? h('p', { class: 'muted', text: `Encore ${pluriel(reste, 'carte')} à voir aujourd'hui.` }) : null,
       h('div', { class: 'row' }, R.fait && (reste > 0 || R.rate) ? h('button', { class: 'btn primary', type: 'button', text: 'Continuer', onclick: () => { S.rev = null; vueReviser(); } }) : null,
-        h('a', { class: 'btn', href: '#/', text: 'Mon évolution' }))));
+        h('a', { class: 'btn', href: '#/', text: 'Mon évolution' }), lienRepeter())));
   }
   const c = R.file[0];
   const repondre = async ok => {
@@ -362,11 +369,69 @@ async function vueReviser() {
       h('span', { class: 'tag', text: `${c.phrase ? 'Phrase' : (TYPES[c.type] || c.type)} · dites-le en anglais` }),
       h('div', { class: 'recto', text: c.recto, lang: 'fr' }),
       R.vue ? [h('div', { class: 'verso', text: c.verso, lang: 'en' }),
+        NATIF ? h('div', { class: 'row' }, h('button', { class: 'btn petit', type: 'button', onclick: () => parler(c.verso) }, icon('son'), 'Écouter'), h('button', { class: 'btn petit', type: 'button', text: 'Lentement', onclick: () => parler(c.verso, true) })) : null,
         c.exemple ? h('div', { class: 'muted', text: c.exemple }) : null,
         c.note ? h('div', { class: 'small muted', text: c.note }) : null] : null),
     R.vue
       ? h('div', { class: 'deux' }, h('button', { class: 'btn', type: 'button', text: 'À revoir', onclick: () => repondre(false) }), h('button', { class: 'btn primary', type: 'button', text: 'Je savais', onclick: () => repondre(true) }))
-      : h('button', { class: 'btn primary', type: 'button', text: 'Voir la réponse', onclick: () => { R.vue = true; vueReviser(); } }));
+      : h('button', { class: 'btn primary', type: 'button', text: 'Voir la réponse', onclick: () => { R.vue = true; vueReviser(); } }),
+    lienRepeter());
+}
+
+// ---------- Répéter à voix haute (appli seulement) ----------
+
+const lienRepeter = () => NATIF ? h('a', { class: 'btn', href: '#/repeter' }, icon('micro'), 'Répéter à voix haute') : null;
+
+/* L'appli Android appelle cette fonction pendant l'écoute, puis avec ce qu'elle a compris. */
+window.voixRecue = async o => {
+  const R = S.rep;
+  if (!R || route() !== 'repeter' || !o) return;
+  if (o.etat === 'ecoute' || o.etat === 'analyse') R.etat = o.etat;
+  else if (o.etat === 'resultat') {
+    try { R.res = await api('POST', '/api/comparer', { attendu: R.cartes[R.i].verso, entendus: (o.textes || []).slice(0, 1).map(String) }); R.etat = 'resultat'; }
+    catch (e) { R.etat = 'erreur'; R.message = e.message; }
+  } else { R.etat = 'erreur'; R.message = String(o.message || 'L\'écoute n\'a pas marché.'); }
+  if (S.rep === R && route() === 'repeter') vueRepeter();
+};
+
+async function vueRepeter() {
+  if (!NATIF) { location.hash = '#/reviser'; return; }
+  if (!S.rep) {
+    shell('Répéter', h('p', { class: 'muted', text: 'Chargement…' }));
+    try { S.rep = { cartes: (await api('GET', '/api/cartes')).cartes, i: 0, etat: 'attente', res: null, message: '', dit: -1, bons: 0, faits: 0 }; }
+    catch (e) { return shell('Répéter', h('p', { class: 'erreur', text: e.message })); }
+    if (route() !== 'repeter') return;
+  }
+  const R = S.rep;
+  if (!R.cartes.length) return shell('Répéter', h('div', { class: 'card stack' }, h('h2', { text: 'Pas encore de phrases' }), h('p', { class: 'muted', text: 'Les phrases à répéter viennent des bilans du prof.' })));
+  if (R.i >= R.cartes.length) return shell('Répéter', h('div', { class: 'card stack' }, h('h2', { text: 'Tour terminé' }),
+    h('p', { text: `Phrases comprises en entier du premier coup : ${R.bons} sur ${R.faits}.` }),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', text: 'Recommencer', onclick: () => { S.rep = null; vueRepeter(); } }), h('a', { class: 'btn', href: '#/reviser', text: 'Retour aux cartes' }))));
+  const c = R.cartes[R.i];
+  if (R.dit !== R.i) { R.dit = R.i; parler(c.verso); } // l'appli dit la phrase une fois, à l'arrivée sur la carte
+  const ecoute = () => { R.etat = 'ecoute'; R.message = ''; if (!R.res) R.essai = true; window.MonProfNative.ecouter(); vueRepeter(); };
+  const suivante = () => { window.MonProfNative.arreterVoix(); R.i++; R.etat = 'attente'; R.res = null; R.message = ''; R.compte = false; vueRepeter(); };
+  if (R.etat === 'resultat' && R.res && !R.compte) { R.compte = true; R.faits++; if (R.res.parfait) R.bons++; } // seul le premier essai de chaque phrase compte
+  const occupe = R.etat === 'ecoute' || R.etat === 'analyse';
+  const res = R.etat === 'resultat' ? R.res : null;
+  const bar = h('i'); bar.style.width = (R.i / R.cartes.length * 100) + '%';
+  shell('Répéter',
+    h('div', { class: 'row' }, h('div', { class: 'avance grow' }, bar), h('span', { class: 'small muted', text: `${R.i + 1} / ${R.cartes.length}` })),
+    h('div', { class: 'card carte' },
+      h('span', { class: 'tag', text: `${c.phrase ? 'Phrase' : (TYPES[c.type] || c.type)} · écoutez, puis répétez` }),
+      h('div', { class: 'muted', text: c.recto, lang: 'fr' }),
+      res ? h('div', { class: 'verso mots', lang: 'en' }, res.mots.map(m => h('span', { class: m.ok ? 'bon' : 'rate', text: m.mot })))
+          : h('div', { class: 'verso', text: c.verso, lang: 'en' }),
+      h('div', { class: 'row' }, h('button', { class: 'btn petit', type: 'button', disabled: occupe, onclick: () => parler(c.verso) }, icon('son'), 'Écouter'),
+        h('button', { class: 'btn petit', type: 'button', text: 'Lentement', disabled: occupe, onclick: () => parler(c.verso, true) })),
+      res ? [h('p', { class: res.parfait ? 'verdict bon' : 'verdict', role: 'status', text: res.parfait ? 'Tout a été compris.' : res.bons === 0 ? 'Rien n\'a été reconnu. Rapprochez le téléphone et réessayez.' : `${res.bons} ${res.bons > 1 ? 'mots compris' : 'mot compris'} sur ${res.total}. En rouge : à redire.` }),
+        res.entendu ? h('p', { class: 'small muted', lang: 'en', text: `Compris : « ${res.entendu} »` }) : null] : null,
+      occupe ? h('p', { class: 'verdict', role: 'status', text: R.etat === 'ecoute' ? 'Je vous écoute…' : 'Un instant…' }) : null,
+      R.etat === 'erreur' ? h('p', { class: 'erreur', role: 'alert', text: R.message }) : null),
+    h('div', { class: 'deux' },
+      h('button', { class: 'btn primary', type: 'button', disabled: occupe, onclick: ecoute }, icon('micro'), res || R.etat === 'erreur' ? 'Réessayer' : 'Répéter'),
+      h('button', { class: 'btn', type: 'button', text: R.i + 1 < R.cartes.length ? 'Suivante' : 'Terminer', onclick: suivante })),
+    h('p', { class: 'small muted', text: 'L\'écoute se fait sur le téléphone, sans internet. Elle juge les mots, pas l\'accent.' }));
 }
 
 // ---------- Ajouter un bilan ----------
@@ -427,7 +492,8 @@ function vueReglages() {
       h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Se déconnecter', onclick: async () => { try { await api('POST', '/api/deconnexion'); } catch (e) { /* déjà déconnecté */ } S.data = null; showLogin(); } }))),
     h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: 'À propos' }),
       h('p', { class: 'muted', text: 'MonProf suit mes cours d\'anglais à partir des bilans du prof : mon évolution, ce qu\'on a appris, ce qui reste à bosser, et des cartes pour réviser.' }),
-      h('p', { class: 'muted', text: NATIF ? 'Tout reste sur ce téléphone : l\'appli n\'a pas accès à internet.' : 'Les données restent sur le Zima.' })),
+      h('p', { class: 'muted', text: NATIF ? 'Tout reste sur ce téléphone : l\'appli n\'a pas accès à internet.' : 'Les données restent sur le Zima.' }),
+      NATIF ? h('p', { class: 'muted', text: 'Une seule permission : le micro, pour « Répéter à voix haute ». Il ne sert que pendant que vous répétez, la reconnaissance se fait sur le téléphone, et rien n\'est enregistré.' }) : null),
     ligne);
 }
 

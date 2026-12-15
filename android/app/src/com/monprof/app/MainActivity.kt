@@ -1,9 +1,16 @@
 package com.monprof.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -14,16 +21,23 @@ import android.widget.Toast
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * L'interface de MonProf : les pages du site, rangées dans l'appli, affichées sans réseau.
- * Chaque demande de la page passe par [Coeur] (Rust). L'appli n'a aucune permission.
+ * Chaque demande de la page passe par [Coeur] (Rust).
+ * Une seule permission : le micro, pour le mode « Répéter », et seulement pendant qu'on répète.
+ * La voix (lecture et reconnaissance) se fait sur le téléphone : l'appli n'a pas accès à internet.
  */
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private var pagePrete = false
     private var bilanEnAttente: String? = null
+    private var voix: TextToSpeech? = null
+    private var voixPrete = false
+    private var oreille: SpeechRecognizer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,6 +81,102 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         recevoir(intent)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        voix?.stop()
+        oreille?.cancel() // on n'écoute jamais quand l'appli n'est plus à l'écran
+    }
+
+    override fun onDestroy() {
+        voix?.shutdown()
+        oreille?.destroy()
+        super.onDestroy()
+    }
+
+    // ---------- Voix : lire une phrase en anglais (aucune permission) ----------
+
+    private fun parler(texte: String, lent: Boolean) {
+        val phrase = texte.take(PHRASE_MAX)
+        val v = voix
+        if (v == null) {
+            // premier usage : la voix du téléphone se prépare, puis lit la phrase
+            voix = TextToSpeech(this) { etat ->
+                val langue = if (etat == TextToSpeech.SUCCESS) voix?.setLanguage(Locale.US) else null
+                voixPrete = langue != null && langue != TextToSpeech.LANG_MISSING_DATA && langue != TextToSpeech.LANG_NOT_SUPPORTED
+                if (voixPrete) parler(phrase, lent) else dire("La voix anglaise n'est pas installée sur ce téléphone.")
+            }
+            return
+        }
+        if (!voixPrete) return
+        v.setSpeechRate(if (lent) 0.6f else 1.0f)
+        v.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "monprof")
+    }
+
+    // ---------- Oreille : reconnaître ce qu'on répète, sur le téléphone seulement ----------
+
+    private fun ecouter() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            return versPage("indisponible", "La reconnaissance vocale sans internet n'existe pas sur ce téléphone.")
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), DEMANDE_MICRO)
+        }
+        voix?.stop()
+        val o = oreille ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(this).also {
+            it.setRecognitionListener(Ecoute())
+            oreille = it
+        }
+        o.cancel()
+        o.startListening(demandeEcoute())
+    }
+
+    private fun demandeEcoute() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != DEMANDE_MICRO) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) ecouter()
+        else versPage("refus", "Sans le micro, MonProf ne peut pas vous écouter. Vous pouvez l'autoriser dans les réglages du téléphone.")
+    }
+
+    /** Envoie à la page l'état de l'écoute, ou ce qui a été compris. */
+    private fun versPage(etat: String, message: String = "", textes: List<String> = emptyList()) {
+        if (!pagePrete) return
+        val o = JSONObject().put("etat", etat).put("message", message).put("textes", JSONArray(textes.map { it.take(PHRASE_MAX) }.take(5)))
+        web.evaluateJavascript("window.voixRecue && window.voixRecue($o)", null)
+    }
+
+    private inner class Ecoute : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) = versPage("ecoute")
+        override fun onResults(results: Bundle?) =
+            versPage("resultat", textes = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty())
+
+        override fun onError(error: Int) {
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> versPage("resultat")
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
+                    // l'anglais n'est pas encore téléchargé pour la reconnaissance sans internet : Android propose de le faire
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) oreille?.triggerModelDownload(demandeEcoute())
+                    versPage("erreur", "L'anglais n'est pas encore installé pour la reconnaissance sans internet. Acceptez le téléchargement proposé par Android, puis réessayez.")
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> versPage("refus", "Le micro n'est pas autorisé pour MonProf.")
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> versPage("erreur", "Le micro est occupé. Réessayez dans un instant.")
+                else -> versPage("erreur", "L'écoute n'a pas marché (code $error). Réessayez.")
+            }
+        }
+
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() = versPage("analyse")
+        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
     @Deprecated("Remplacé par le retour prédictif ; suffisant ici")
@@ -155,6 +265,18 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun parler(texte: String, lent: Boolean) = runOnUiThread { this@MainActivity.parler(texte, lent) }
+
+        @JavascriptInterface
+        fun ecouter() = runOnUiThread { this@MainActivity.ecouter() }
+
+        @JavascriptInterface
+        fun arreterVoix() = runOnUiThread {
+            voix?.stop()
+            oreille?.cancel()
+        }
+
+        @JavascriptInterface
         fun pret() = runOnUiThread {
             pagePrete = true
             bilanEnAttente?.let { montrer(it) }
@@ -166,6 +288,8 @@ class MainActivity : Activity() {
         /** Adresse interne : elle n'existe pas sur internet, et l'appli n'a pas la permission d'y aller. */
         const val HOTE = "monprof.invalid"
         const val CHOIX_FICHIER = 1
+        const val DEMANDE_MICRO = 2
+        const val PHRASE_MAX = 300
         const val TAILLE_MAX = 200 * 1024
         val NOM_SUR = Regex("[A-Za-z0-9._-]{1,80}")
         const val CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

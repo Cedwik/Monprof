@@ -4,6 +4,7 @@
 pub mod bilan;
 pub mod dates;
 pub mod store;
+pub mod voix;
 
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -66,6 +67,12 @@ fn faire(d: &mut Data, method: &str, path: &str, query: &str, body: &[u8], now: 
         ("POST", "/api/revision") => {
             let bon = v["ok"].as_bool().ok_or_else(|| err(400, "Réponse attendue : oui ou non."))?;
             ok(d.repondre(&field(&v, "cle"), bon, &jour(&field(&v, "jour"))?).map_err(|m| err(404, &m))?)
+        }
+        // Toutes les cartes, pour s'entraîner à répéter (sans toucher au calendrier des révisions).
+        ("GET", "/api/cartes") => ok(d.toutes_cartes()),
+        ("POST", "/api/comparer") => {
+            let entendus: Vec<String> = v["entendus"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(|s| s.to_string()).collect()).unwrap_or_default();
+            ok(voix::comparer(&field(&v, "attendu"), &entendus).map_err(|m| err(400, &m))?)
         }
         _ => err(404, "Adresse inconnue."),
     })

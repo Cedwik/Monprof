@@ -117,6 +117,18 @@ check("carte ratée : aujourd'hui", j == {"boite": 0, "du": "2026-12-16"})
 j = call("GET", "/api/revision?jour=2026-12-16", cookie=C)[1]
 check("ratée en premier, sue partie", j["dues"] == 5 and j["cartes"][0]["cle"] == c1)
 
+# --- Répéter : toutes les cartes, comparaison mot par mot ---
+st, j, _, _ = call("GET", "/api/cartes", cookie=C)
+check("toutes les cartes, phrases d'abord", st == 200 and len(j["cartes"]) == 6 and j["cartes"][0]["phrase"] is True and j["cartes"][-1]["phrase"] is False)
+st, j, _, _ = call("POST", "/api/comparer", {"attendu": "Yesterday, I ate fish.", "entendus": ["yesterday I eat fish", "yesterday I ate fish"]}, cookie=C)
+check("comparaison : meilleure proposition", st == 200 and j["parfait"] is True and j["entendu"] == "yesterday I ate fish")
+st, j, _, _ = call("POST", "/api/comparer", {"attendu": "I'd like a table for two.", "entendus": ["I would like a table of 2"]}, cookie=C)
+check("comparaison : mot manqué signalé", j["parfait"] is False and [m["mot"] for m in j["mots"] if not m["ok"]] == ["for"], str(j))
+check("comparaison : rien entendu", call("POST", "/api/comparer", {"attendu": "Hello", "entendus": []}, cookie=C)[1]["bons"] == 0)
+check("comparaison : phrase vide refusée", call("POST", "/api/comparer", {"attendu": "", "entendus": ["x"]}, cookie=C)[0] == 400)
+check("comparaison : types inattendus", call("POST", "/api/comparer", {"attendu": "Hello", "entendus": "non"}, cookie=C)[0] == 200)
+check("comparaison sans connexion", call("POST", "/api/comparer", {"attendu": "Hello", "entendus": []})[0] == 401)
+
 # --- Suppression ---
 check("leçon inconnue", call("DELETE", "/api/lecon/123", cookie=C)[0] == 404)
 check("identifiant illisible", call("DELETE", "/api/lecon/abc", cookie=C)[0] == 404)
