@@ -16,7 +16,7 @@ function h(tag, attrs, ...kids) {
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? '' : v);
   }
-  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k);
   return e;
 }
 function s(tag, attrs, ...kids) {
@@ -24,7 +24,7 @@ function s(tag, attrs, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === 'text') e.textContent = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
   }
-  e.append(...kids.flat().filter(Boolean));
+  e.append(...kids.flat(Infinity).filter(Boolean));
   return e;
 }
 const ICONS = {
