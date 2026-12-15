@@ -7,3 +7,6 @@ android/out/
 __pycache__/
 .env
 data/
+android/rust/target/
+coeur/target/
+coeur/Cargo.lock

@@ -5,10 +5,6 @@
 //! - MONPROF_DATA (défaut /data), MONPROF_WEB (défaut /app/web), MONPROF_PORT (défaut 8490).
 //! - MP_BUILD, MP_DATE : numéro de construction et date (fournis par GitHub Actions).
 
-mod bilan;
-mod dates;
-mod store;
-
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -18,14 +14,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use store::Data;
+use monprof_coeur::store::{self, Data};
 
 const SESSION_DAYS: i64 = 180;
 const MAX_TRIES: u32 = 5;
 const LOCK_MINUTES: u64 = 15;
 const COOKIE: &str = "mp_session";
 const BODY_MAX: u64 = 300 * 1024;
-static SEQ: AtomicI64 = AtomicI64::new(0);
 
 struct Resp {
     status: u16,
@@ -219,55 +214,8 @@ fn static_file(app: &App, name: &str) -> Resp {
     r
 }
 
-fn param(query: &str, k: &str) -> String {
-    query.split('&').find_map(|kv| kv.strip_prefix(k).and_then(|v| v.strip_prefix('='))).unwrap_or("").to_string()
-}
-
 fn field(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
-}
-
-fn jour(s: &str) -> Result<String, Resp> {
-    dates::parse(s).map(|_| s.to_string()).ok_or_else(|| Resp::err(400, "Jour illisible."))
-}
-
-fn api(app: &App, method: &str, path: &str, query: &str, body: &[u8]) -> Result<Resp, Resp> {
-    let v: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).map_err(|_| Resp::err(400, "Données illisibles."))? };
-    let mut d = lock(&app.data);
-    let e400 = |m: String| Resp::err(400, &m);
-    Ok(match (method, path) {
-        ("GET", "/api/tout") => Resp::ok(d.tout(&jour(&param(query, "jour"))?)),
-        // Bilan collé : lu, vérifié, montré ; enregistré seulement si « enregistrer » est vrai.
-        ("POST", "/api/bilans") => {
-            let mut l = bilan::lire(&field(&v, "texte")).map_err(e400)?;
-            if v["enregistrer"] != true {
-                let existe = d.lecons.iter().any(|x| x.date == l.date && bilan::cle(&x.theme) == bilan::cle(&l.theme));
-                return Ok(Resp::ok(json!({ "lecon": l, "existe": existe })));
-            }
-            let now = now_ms();
-            let (id, remplace) = d.ajouter(l.clone(), now * 1000 + SEQ.fetch_add(1, Ordering::Relaxed) % 1000, now).map_err(|m| Resp::err(500, &m))?;
-            l.id = id;
-            Resp::ok(json!({ "lecon": l, "remplacee": remplace }))
-        }
-        ("DELETE", p) if p.starts_with("/api/lecon/") => {
-            let id: i64 = p[11..].parse().map_err(|_| Resp::err(404, "Leçon introuvable."))?;
-            if !d.supprimer(id).map_err(|m| Resp::err(500, &m))? {
-                return Err(Resp::err(404, "Leçon introuvable."));
-            }
-            Resp::ok(json!({ "ok": true }))
-        }
-        ("PUT", "/api/point") => {
-            let acquis = v["acquis"].as_bool().ok_or_else(|| Resp::err(400, "Réponse attendue : oui ou non."))?;
-            d.choisir(&field(&v, "cle"), acquis, &jour(&field(&v, "jour"))?).map_err(|m| Resp::err(404, &m))?;
-            Resp::ok(json!({ "ok": true }))
-        }
-        ("GET", "/api/revision") => Resp::ok(d.a_revoir(&jour(&param(query, "jour"))?, 20)),
-        ("POST", "/api/revision") => {
-            let ok = v["ok"].as_bool().ok_or_else(|| Resp::err(400, "Réponse attendue : oui ou non."))?;
-            Resp::ok(d.repondre(&field(&v, "cle"), ok, &jour(&field(&v, "jour"))?).map_err(|m| Resp::err(404, &m))?)
-        }
-        _ => Resp::err(404, "Adresse inconnue."),
-    })
 }
 
 fn serve(app: &App, mut rq: tiny_http::Request) {
@@ -331,7 +279,8 @@ fn serve(app: &App, mut rq: tiny_http::Request) {
     if !connecte {
         return send(rq, Resp::err(401, "Connexion nécessaire."));
     }
-    send(rq, api(app, &method, &path, &query, &body).unwrap_or_else(|e| e));
+    let (status, v) = monprof_coeur::traiter(&mut lock(&app.data), &method, &path, &query, &body, now_ms());
+    send(rq, Resp { status, ..Resp::ok(v) });
 }
 
 /// Version suivante : dernier numéro de construction sur GitHub Actions (dépôt public), toutes les 5 minutes.

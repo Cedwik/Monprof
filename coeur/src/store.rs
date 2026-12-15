@@ -1,6 +1,6 @@
 //! Données (leçons, points faibles, cartes de révision) et tout ce qui se calcule dessus.
 
-use crate::bilan::{cle, Lecon, COMPETENCES};
+use crate::bilan::{cle, Lecon};
 use crate::dates;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,7 +40,8 @@ pub struct Data {
 
 pub struct Carte {
     pub cle: String,
-    pub faute: bool,
+    /// phrase à réviser donnée par le prof (sinon : mot ou expression appris)
+    pub phrase: bool,
     pub genre: String,
     pub recto: String,
     pub verso: String,
@@ -96,12 +97,12 @@ impl Data {
     }
 
     fn trier(&mut self) {
-        self.lecons.sort_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id)));
+        self.lecons.sort_by(|a, b| a.date.cmp(&b.date).then(a.numero.cmp(&b.numero)).then(a.id.cmp(&b.id)));
     }
 
-    /// Ajoute la leçon ; une leçon du même jour et du même thème est remplacée. Renvoie (id, remplacée).
+    /// Ajoute la séance ; un bilan de la même séance la remplace. Renvoie (id, remplacée).
     pub fn ajouter(&mut self, mut l: Lecon, id: i64, maintenant: i64) -> Result<(i64, bool), String> {
-        let pos = self.lecons.iter().position(|x| x.date == l.date && cle(&x.theme) == cle(&l.theme));
+        let pos = self.lecons.iter().position(|x| x.meme_seance(&l));
         if pos.is_none() && self.lecons.len() >= LECONS_MAX {
             return Err("Trop de leçons enregistrées.".into());
         }
@@ -140,49 +141,39 @@ impl Data {
             fois: u32,
             premiere: String,
             derniere: String,
-            gravite: u8,
-            acquis_le: Option<String>,
+            priorite: u8,
             vus: Vec<Value>,
         }
         let mut ordre: Vec<String> = Vec::new();
         let mut map: HashMap<String, P> = HashMap::new();
         for l in &self.lecons {
-            // « acquis » d'abord : si la même leçon le remet à travailler, c'est « à travailler » qui gagne
-            for a in &l.acquis {
-                if let Some(p) = map.get_mut(&cle_point(a)) {
-                    p.acquis_le = Some(l.date.clone());
-                }
-            }
-            for t in &l.a_travailler {
+            for t in &l.a_bosser {
                 let k = cle_point(&t.sujet);
                 let p = map.entry(k.clone()).or_insert_with(|| {
                     ordre.push(k.clone());
-                    P { sujet: t.sujet.clone(), fois: 0, premiere: l.date.clone(), derniere: l.date.clone(), gravite: t.gravite, acquis_le: None, vus: vec![] }
+                    P { sujet: t.sujet.clone(), fois: 0, premiere: l.date.clone(), derniere: l.date.clone(), priorite: t.priorite, vus: vec![] }
                 });
                 p.sujet = t.sujet.clone();
                 p.fois += 1;
                 p.derniere = l.date.clone();
-                p.gravite = t.gravite;
-                p.acquis_le = None;
-                p.vus.push(json!({ "date": l.date, "lecon": l.id, "detail": t.detail, "erreur": t.erreur, "correction": t.correction }));
+                p.priorite = t.priorite;
+                p.vus.push(json!({ "date": l.date, "lecon": l.id, "constat": t.constat, "conseil": t.conseil }));
             }
         }
         let mut out: Vec<(bool, u8, u32, String, Value)> = ordre
             .into_iter()
             .filter_map(|k| map.remove(&k).map(|p| (k, p)))
             .map(|(k, p)| {
-                let dernier = p.acquis_le.clone().unwrap_or_default().max(p.derniere.clone());
-                let (acquis, depuis, main) = match self.choix.get(&k).filter(|c| c.date >= dernier) {
-                    Some(c) => (c.acquis, c.date.clone(), true),
-                    None => (p.acquis_le.is_some(), p.acquis_le.clone().unwrap_or_default(), false),
-                };
-                let v = json!({ "cle": k, "sujet": p.sujet, "fois": p.fois, "premiere": p.premiere, "derniere": p.derniere,
-                    "gravite": p.gravite, "acquis": acquis, "acquisLe": if acquis { depuis } else { String::new() }, "aLaMain": main, "vus": p.vus });
-                (acquis, p.gravite, p.fois, p.derniere, v)
+                // « je le maîtrise » tient tant qu'aucune séance plus récente n'en reparle
+                let choix = self.choix.get(&k).filter(|c| c.date >= p.derniere);
+                let acquis = choix.is_some_and(|c| c.acquis);
+                let v = json!({ "cle": k, "sujet": p.sujet, "fois": p.fois, "premiere": p.premiere, "derniere": p.derniere, "priorite": p.priorite,
+                    "acquis": acquis, "acquisLe": choix.filter(|_| acquis).map(|c| c.date.clone()).unwrap_or_default(), "vus": p.vus });
+                (acquis, p.priorite, p.fois, p.derniere, v)
             })
             .collect();
-        // à travailler d'abord, puis les plus graves, les plus fréquents, les plus récents
-        out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)).then(b.3.cmp(&a.3)));
+        // à bosser d'abord, puis par priorité du prof, les plus fréquents, les plus récents
+        out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2)).then(b.3.cmp(&a.3)));
         out.into_iter().map(|x| x.4).collect()
     }
 
@@ -196,7 +187,7 @@ impl Data {
 
     // ---------- Cartes de révision ----------
 
-    /// Une carte par mot appris (français → anglais) et par faute corrigée ; la leçon la plus récente gagne.
+    /// Une carte par phrase à réviser et par mot ou expression traduit ; la séance la plus récente gagne.
     pub fn liste_cartes(&self) -> Vec<Carte> {
         let mut ordre: Vec<String> = Vec::new();
         let mut map: HashMap<String, Carte> = HashMap::new();
@@ -207,11 +198,11 @@ impl Data {
             map.insert(c.cle.clone(), c);
         };
         for l in &self.lecons {
-            for it in l.appris.iter().filter(|i| !i.fr.is_empty()) {
-                poser(Carte { cle: empreinte("m", &it.en), faute: false, genre: it.genre.clone(), recto: it.fr.clone(), verso: it.en.clone(), exemple: it.exemple.clone(), note: it.note.clone(), date: l.date.clone() });
+            for r in &l.revisions {
+                poser(Carte { cle: empreinte("r", &r.en), phrase: true, genre: "phrase".into(), recto: r.fr.clone(), verso: r.en.clone(), exemple: String::new(), note: String::new(), date: l.date.clone() });
             }
-            for t in l.a_travailler.iter().filter(|t| !t.erreur.is_empty() && !t.correction.is_empty()) {
-                poser(Carte { cle: empreinte("f", &t.erreur), faute: true, genre: "faute".into(), recto: t.erreur.clone(), verso: t.correction.clone(), exemple: t.detail.clone(), note: t.sujet.clone(), date: l.date.clone() });
+            for it in l.appris.iter().filter(|i| !i.fr.is_empty() && !i.en.is_empty()) {
+                poser(Carte { cle: empreinte("m", &it.en), phrase: false, genre: it.genre.clone(), recto: it.fr.clone(), verso: it.en.clone(), exemple: it.exemple.clone(), note: it.note.clone(), date: l.date.clone() });
             }
         }
         ordre.into_iter().filter_map(|k| map.remove(&k)).collect()
@@ -221,14 +212,14 @@ impl Data {
         self.cartes.get(&c.cle).is_none_or(|e| e.du.as_str() <= jour)
     }
 
-    /// Cartes à revoir ce jour-là : les ratées d'abord, puis les fautes, puis les plus en retard, puis les nouvelles.
+    /// Cartes à revoir ce jour-là : les ratées d'abord, puis celles déjà vues (les plus en retard), puis les nouvelles, phrases du prof en tête.
     pub fn a_revoir(&self, jour: &str, max: usize) -> Value {
         let toutes = self.liste_cartes();
         let mut dues: Vec<&Carte> = toutes.iter().filter(|c| self.due(c, jour)).collect();
         let rang = |c: &Carte| match self.cartes.get(&c.cle) {
             Some(e) if e.b == 0 => (0, e.du.clone()),
-            Some(e) => (if c.faute { 1 } else { 2 }, e.du.clone()),
-            None => (if c.faute { 1 } else { 3 }, c.date.clone()),
+            Some(e) => (1, e.du.clone()),
+            None => (if c.phrase { 2 } else { 3 }, c.date.clone()),
         };
         dues.sort_by_key(|c| rang(c));
         let total = dues.len();
@@ -237,7 +228,7 @@ impl Data {
             .take(max)
             .map(|c| {
                 let e = self.cartes.get(&c.cle);
-                json!({ "cle": c.cle, "faute": c.faute, "type": c.genre, "recto": c.recto, "verso": c.verso, "exemple": c.exemple, "note": c.note,
+                json!({ "cle": c.cle, "phrase": c.phrase, "type": c.genre, "recto": c.recto, "verso": c.verso, "exemple": c.exemple, "note": c.note,
                     "boite": e.map(|e| e.b).unwrap_or(0), "nouvelle": e.is_none() })
             })
             .collect();
@@ -284,7 +275,7 @@ impl Data {
         let mut niveau = String::new();
         for l in &self.lecons {
             for it in &l.appris {
-                if vus.insert(format!("{}|{}", it.genre, cle(&it.en))) {
+                if vus.insert(format!("{}|{}", it.genre, cle(if it.en.is_empty() { &it.fr } else { &it.en }))) {
                     cumul += 1;
                     *par_type.entry(it.genre.clone()).or_default() += 1;
                 }
@@ -293,20 +284,8 @@ impl Data {
                 niveau = l.niveau.clone();
                 niveaux.push(json!({ "date": l.date, "niveau": niveau }));
             }
-            let n: Vec<f64> = COMPETENCES.iter().filter_map(|k| l.notes.get(*k)).map(|x| *x as f64).collect();
-            let moyenne = if n.is_empty() { Value::Null } else { json!((n.iter().sum::<f64>() / n.len() as f64 * 10.0).round() / 10.0) };
-            serie.push(json!({ "id": l.id, "date": l.date, "theme": l.theme, "moyenne": moyenne, "notes": l.notes, "appris": cumul }));
+            serie.push(json!({ "id": l.id, "date": l.date, "numero": l.numero, "appris": cumul, "aBosser": l.a_bosser.len() }));
         }
-        // dernière note connue et première note connue de chaque compétence
-        let competences: Vec<Value> = COMPETENCES
-            .iter()
-            .map(|k| {
-                let mut it = self.lecons.iter().filter_map(|l| l.notes.get(*k).map(|n| (*n, l.date.clone())));
-                let premiere = it.next();
-                let derniere = it.next_back().or(premiere.clone());
-                json!({ "nom": k, "note": derniere.as_ref().map(|x| x.0), "date": derniere.map(|x| x.1), "debut": premiere.map(|x| x.0) })
-            })
-            .collect();
         let jours = |l: &Lecon| dates::parse(&l.date).unwrap_or(0);
         let recentes = self.lecons.iter().filter(|l| (0..30).contains(&(j - jours(l)))).count();
         let depuis = self.lecons.last().map(|l| j - jours(l));
@@ -315,13 +294,12 @@ impl Data {
             "points": points,
             "evolution": {
                 "lecons": self.lecons.len(),
-                "minutes": self.lecons.iter().map(|l| l.duree as u64).sum::<u64>(),
                 "niveau": niveau, "niveaux": niveaux,
                 "appris": cumul, "parType": par_type,
                 "aTravailler": en_cours, "acquis": points.len() - en_cours,
                 "cartes": cartes.len(), "dues": dues, "sues": sues,
                 "recentes": recentes, "depuis": depuis,
-                "serie": serie, "competences": competences
+                "serie": serie
             }
         })
     }
@@ -338,34 +316,36 @@ mod tests {
         Data::load(&dir)
     }
 
-    fn bilan(date: &str, theme: &str, reste: &str) -> Lecon {
-        lire(&format!(r#"{{"monprof":1,"date":"{date}","theme":"{theme}","resume":"r",{reste}}}"#)).unwrap()
+    fn bilan(date: &str, numero: u32, reste: &str) -> Lecon {
+        lire(&format!(r#"{{"format":"monprof-bilan","version":1,"seance":{{"date":"{date}","numero":{numero}}},"evolution":{{"commentaire":"c"}},{reste}}}"#)).unwrap()
     }
 
     #[test]
-    fn points_faibles_reviennent_et_s_acquierent() {
+    fn points_a_bosser_reviennent_et_s_acquierent() {
         let mut d = data();
-        d.ajouter(bilan("2026-12-01", "A", r#""a_travailler":[{"sujet":"Present perfect","gravite":3},{"sujet":"Articles"}]"#), 1, 0).unwrap();
-        d.ajouter(bilan("2026-12-08", "B", r#""a_travailler":[{"sujet":"present  PERFECT."}],"acquis":["articles"]"#), 2, 0).unwrap();
+        d.ajouter(bilan("2026-12-01", 1, r#""a_bosser":[{"priorite":2,"point":"Depends on"},{"priorite":1,"point":"Le s final"}]"#), 1, 0).unwrap();
+        d.ajouter(bilan("2026-12-08", 2, r#""a_bosser":[{"priorite":1,"point":"depends  ON.","constat":"encore"}]"#), 2, 0).unwrap();
         let p = d.points();
         assert_eq!(p.len(), 2);
-        assert_eq!((p[0]["sujet"].as_str(), p[0]["fois"].as_u64(), p[0]["acquis"].as_bool()), (Some("present PERFECT."), Some(2), Some(false)));
-        assert_eq!((p[1]["sujet"].as_str(), p[1]["acquis"].as_bool(), p[1]["acquisLe"].as_str()), (Some("Articles"), Some(true), Some("2026-12-08")));
-        // à la main : acquis, puis une leçon plus récente le remet à travailler
+        assert_eq!((p[0]["sujet"].as_str(), p[0]["fois"].as_u64(), p[0]["priorite"].as_u64()), (Some("depends ON."), Some(2), Some(1)));
+        assert_eq!(p[0]["vus"][1]["constat"], "encore");
+        // à la main : acquis (rangé après), puis une séance plus récente le remet à bosser
         let k = p[0]["cle"].as_str().unwrap().to_string();
         d.choisir(&k, true, "2026-12-09").unwrap();
-        assert_eq!(d.points().iter().find(|x| x["cle"] == k.as_str()).unwrap()["acquis"], true);
-        d.ajouter(bilan("2026-12-10", "C", r#""a_travailler":[{"sujet":"Present perfect"}]"#), 3, 0).unwrap();
+        let p = d.points();
+        assert_eq!((p[1]["cle"].as_str(), p[1]["acquis"].as_bool(), p[1]["acquisLe"].as_str()), (Some(k.as_str()), Some(true), Some("2026-12-09")));
+        d.ajouter(bilan("2026-12-10", 3, r#""a_bosser":[{"point":"Depends on"}]"#), 3, 0).unwrap();
         assert_eq!(d.points().iter().find(|x| x["cle"] == k.as_str()).unwrap()["acquis"], false);
         assert!(d.choisir("inconnu", true, "2026-12-10").is_err());
     }
 
     #[test]
-    fn meme_jour_meme_theme_remplace() {
+    fn meme_seance_remplace() {
         let mut d = data();
-        let (a, r1) = d.ajouter(bilan("2026-12-01", "Voyage", r#""appris":[{"en":"a","fr":"b"}]"#), 7, 0).unwrap();
-        let (b, r2) = d.ajouter(bilan("2026-12-01", " voyage ", r#""appris":[{"en":"c","fr":"d"}]"#), 8, 0).unwrap();
-        assert_eq!((a, r1, b, r2, d.lecons.len()), (7, false, 7, true, 1));
+        let (a, r1) = d.ajouter(bilan("2026-12-01", 1, r#""revisions":[{"fr":"a","en":"b"}]"#), 7, 0).unwrap();
+        let (b, r2) = d.ajouter(bilan("2026-12-01", 1, r#""revisions":[{"fr":"c","en":"d"}]"#), 8, 0).unwrap();
+        let (c, r3) = d.ajouter(bilan("2026-12-01", 2, r#""revisions":[{"fr":"e","en":"f"}]"#), 9, 0).unwrap();
+        assert_eq!((a, r1, b, r2, c, r3, d.lecons.len()), (7, false, 7, true, 9, false, 2));
         assert!(d.supprimer(7).unwrap());
         assert!(!d.supprimer(7).unwrap());
     }
@@ -373,17 +353,17 @@ mod tests {
     #[test]
     fn revisions() {
         let mut d = data();
-        d.ajouter(bilan("2026-12-01", "A", r#""appris":[{"en":"the bill","fr":"l'addition"},{"en":"sans traduction"}],"a_travailler":[{"sujet":"PP","erreur":"I have went","correction":"I have gone"}]"#), 1, 0).unwrap();
+        d.ajouter(bilan("2026-12-01", 1, r#""appris":{"expressions":[{"en":"the bill","fr":"l'addition"},{"en":"sans traduction"}],"grammaire":[{"regle":"r","exemple":"e"}]},"revisions":[{"fr":"Ça dépend.","en":"It depends."}]"#), 1, 0).unwrap();
         let r = d.a_revoir("2026-12-01", 20);
         assert_eq!((r["dues"].as_u64(), r["total"].as_u64()), (Some(2), Some(2)));
-        assert_eq!(r["cartes"][0]["faute"], true); // les fautes passent avant les mots nouveaux
-        let faute = r["cartes"][0]["cle"].as_str().unwrap().to_string();
+        assert_eq!(r["cartes"][0]["phrase"], true); // les phrases du prof passent avant les mots
+        let phrase = r["cartes"][0]["cle"].as_str().unwrap().to_string();
         let mot = r["cartes"][1]["cle"].as_str().unwrap().to_string();
         assert_eq!(d.repondre(&mot, true, "2026-12-01").unwrap()["du"], "2026-12-02");
-        assert_eq!(d.repondre(&faute, false, "2026-12-01").unwrap()["du"], "2026-12-01");
+        assert_eq!(d.repondre(&phrase, false, "2026-12-01").unwrap()["du"], "2026-12-01");
         assert_eq!(d.a_revoir("2026-12-01", 20)["dues"], 1);
         assert_eq!(d.repondre(&mot, true, "2026-12-02").unwrap()["du"], "2026-12-05");
-        assert_eq!(d.a_revoir("2026-12-05", 20)["cartes"][0]["cle"], faute.as_str()); // la ratée en premier
+        assert_eq!(d.a_revoir("2026-12-05", 20)["cartes"][0]["cle"], phrase.as_str()); // la ratée en premier
         for (jour, du) in [("2026-12-05", "2026-12-12"), ("2026-12-12", "2026-12-26"), ("2026-12-26", "2027-01-25"), ("2027-01-25", "2027-02-24")] {
             assert_eq!(d.repondre(&mot, true, jour).unwrap()["du"], du);
         }
@@ -391,7 +371,7 @@ mod tests {
         assert!(d.repondre(&mot, true, "demain").is_err());
         let t = d.tout("2027-01-26");
         assert_eq!((t["evolution"]["cartes"].as_u64(), t["evolution"]["sues"].as_u64(), t["evolution"]["dues"].as_u64()), (Some(2), Some(1), Some(1)));
-        // leçon supprimée : ses cartes disparaissent
+        // séance supprimée : ses cartes disparaissent
         d.supprimer(1).unwrap();
         assert_eq!(d.a_revoir("2030-01-01", 20)["total"], 0);
     }
@@ -399,16 +379,21 @@ mod tests {
     #[test]
     fn evolution() {
         let mut d = data();
-        d.ajouter(bilan("2026-11-01", "A", r#""niveau":"A2","duree_min":30,"appris":[{"type":"vocabulaire","en":"cat","fr":"chat"}],"notes":{"grammaire":2,"vocabulaire":3}"#), 1, 0).unwrap();
-        d.ajouter(bilan("2026-12-10", "B", r#""niveau":"B1","duree_min":45,"appris":[{"type":"vocabulaire","en":"Cat","fr":"chat"},{"type":"grammaire","en":"used to"}],"notes":{"grammaire":4}"#), 2, 0).unwrap();
+        d.ajouter(bilan("2026-12-10", 2, r#""appris":{"vocabulaire":[{"en":"Cat","fr":"chat"}],"grammaire":[{"regle":"used to"}]}"#).tap(|l| l.niveau = "B1".into()), 2, 0).unwrap();
+        d.ajouter(bilan("2026-11-01", 1, r#""appris":{"vocabulaire":[{"en":"cat","fr":"chat"}]}"#).tap(|l| l.niveau = "A2".into()), 1, 0).unwrap();
         let e = &d.tout("2026-12-15")["evolution"];
-        assert_eq!((e["lecons"].as_u64(), e["minutes"].as_u64(), e["niveau"].as_str(), e["appris"].as_u64()), (Some(2), Some(75), Some("B1"), Some(2)));
+        assert_eq!((e["lecons"].as_u64(), e["niveau"].as_str(), e["appris"].as_u64()), (Some(2), Some("B1"), Some(2)));
         assert_eq!((e["recentes"].as_u64(), e["depuis"].as_i64()), (Some(1), Some(5)));
-        assert_eq!(e["serie"][0]["moyenne"], 2.5);
+        assert_eq!((e["serie"][0]["appris"].as_u64(), e["serie"][1]["appris"].as_u64()), (Some(1), Some(2)));
         assert_eq!(e["niveaux"].as_array().unwrap().len(), 2);
-        let g = e["competences"].as_array().unwrap().iter().find(|c| c["nom"] == "grammaire").unwrap();
-        assert_eq!((g["debut"].as_u64(), g["note"].as_u64()), (Some(2), Some(4)));
-        // jour illisible ou vide : pas de plantage
-        let _ = d.tout("");
+        let _ = d.tout(""); // jour illisible : pas de plantage
     }
+
+    trait Tap: Sized {
+        fn tap(mut self, f: impl FnOnce(&mut Self)) -> Self {
+            f(&mut self);
+            self
+        }
+    }
+    impl Tap for Lecon {}
 }

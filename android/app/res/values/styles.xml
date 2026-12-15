@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond">#F6F4EE</color>
+    <color name="encre">#1E3A8A</color>
+    <bool name="barres_claires">true</bool>
+    <style name="Theme.MonProf" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/fond</item>
+        <item name="android:statusBarColor">@color/fond</item>
+        <item name="android:navigationBarColor">@color/fond</item>
+        <item name="android:windowLightStatusBar">@bool/barres_claires</item>
+        <item name="android:windowLightNavigationBar">@bool/barres_claires</item>
+    </style>
+</resources>

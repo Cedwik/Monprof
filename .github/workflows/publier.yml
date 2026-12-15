@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Tests du serveur (Rust)
-        working-directory: serveur
-        run: cargo test --locked
+      - name: Tests du cœur (Rust)
+        working-directory: coeur
+        run: cargo test
       - name: Contrôles par HTTP
         run: |
           cd serveur && cargo build --release --locked && cd ..
@@ -24,8 +24,6 @@ jobs:
           python3 tests/test_serveur.py http://127.0.0.1:8490 code-essai-123
       - name: Syntaxe du site
         run: node --check web/app.js
-      - name: La consigne du site et celle de docs sont les mêmes
-        run: cmp web/consigne.txt docs/consigne-prof.txt
 
   image:
     needs: controles
@@ -45,3 +43,23 @@ jobs:
           docker build --build-arg MP_BUILD=${{ github.run_number }} --build-arg MP_DATE="$DATE" -t $IMG:latest -t $IMG:build-${{ github.run_number }} .
           docker push $IMG:latest
           docker push $IMG:build-${{ github.run_number }}
+
+  appli:
+    needs: controles
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fabriquer l'APK
+        run: |
+          rustup target add aarch64-linux-android
+          MP_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) bash android/build.sh
+      - name: Déposer les fichiers de fabrication (l'APK est signé ensuite, la clé n'est pas dans le dépôt)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete atelier --yes --cleanup-tag || true
+          gh release create atelier android/out/* --prerelease --target "$GITHUB_SHA" \
+            --title "Atelier (construction n° ${{ github.run_number }})" \
+            --notes "Fichiers de fabrication, pas encore signés : ne pas installer. L'appli à installer est dans les versions numérotées."

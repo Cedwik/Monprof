@@ -1,0 +1,21 @@
+[package]
+name = "monprof-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "monprof"
+crate-type = ["cdylib"]
+
+# Le pont entre l'interface Kotlin et le cœur Rust. Versions fixées ; Cargo.lock versionné.
+[dependencies]
+monprof-coeur = { path = "../../coeur" }
+jni = { version = "=0.21.1", default-features = false }
+serde_json = "=1.0.140"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "unwind"

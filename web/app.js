@@ -4,7 +4,9 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 const SVG = 'http://www.w3.org/2000/svg';
-const S = { data: null, filtre: '', cherche: '', rev: null };
+const S = { data: null, filtre: '', cherche: '', rev: null, recu: '' };
+/* Dans l'appli Android, le cœur Rust est appelé directement (pas de réseau, pas de connexion). */
+const NATIF = typeof window.MonProfNative !== 'undefined';
 
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -41,10 +43,15 @@ function fr(date, court) {
   return court ? `${d}/${m}` : `${d}/${m}/${y}`;
 }
 const pluriel = (n, mot, mots) => `${n} ${n > 1 ? (mots || mot + 's') : mot}`;
-const TYPES = { vocabulaire: 'Vocabulaire', grammaire: 'Grammaire', expression: 'Expression', prononciation: 'Prononciation', autre: 'Autre' };
-const COMP = { comprehension: 'Compréhension', expression: 'Expression', grammaire: 'Grammaire', vocabulaire: 'Vocabulaire', prononciation: 'Prononciation' };
+const TYPES = { expression: 'Expression', vocabulaire: 'Vocabulaire', grammaire: 'Grammaire', prononciation: 'Prononciation', autre: 'Autre' };
+const titre = l => l.numero ? `Séance ${l.numero}` : (l.themes[0] || l.genre || 'Séance');
 
 async function api(method, url, body) {
+  if (NATIF) {
+    const r = JSON.parse(window.MonProfNative.appel(method, url, body ? JSON.stringify(body) : ''));
+    if (r.status !== 200) throw new Error((r.body && r.body.erreur) || 'L\'appli a refusé.');
+    return r.body;
+  }
   const r = await fetch(url, {
     method, credentials: 'same-origin',
     headers: method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-MonProf': '1' },
@@ -118,9 +125,8 @@ function courbe(points, { max, unite, titre }) {
     const x = i => points.length === 1 ? L + (W - L - R) / 2 : L + i * (W - L - R) / (points.length - 1);
     const y = v => T + (H - T - B) * (1 - v / top);
     const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': titre });
-    const pas0 = max ? max : 4; // note sur 5 : un trait par point entier
-    for (let k = 0; k <= pas0; k++) {
-      const v = top * k / pas0;
+    for (let k = 0; k <= 4; k++) {
+      const v = top * k / 4;
       svg.append(s('line', { class: 'grille', x1: L, x2: W - R, y1: y(v), y2: y(v) }), s('text', { class: 'axe', x: L - 6, y: y(v) + 4, 'text-anchor': 'end', text: String(Math.round(v * 10) / 10).replace('.', ',') }));
     }
     // étiquettes de dates : la première, la dernière, et celles qui tiennent entre les deux
@@ -195,55 +201,55 @@ window.addEventListener('hashchange', () => { if (S.data) render(); });
 
 function vide() {
   return h('div', { class: 'card stack' },
-    h('h2', { text: 'Aucune leçon pour l\'instant' }),
-    h('p', { class: 'muted', text: 'MonProf se remplit avec les bilans que le prof d\'anglais écrit à la fin de chaque leçon. Il faut d\'abord lui donner la consigne (une seule fois), puis coller ici chaque bilan.' }),
-    h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/reglages', text: '1. Consigne pour le prof' }), h('a', { class: 'btn', href: '#/ajouter', text: '2. Coller un bilan' })));
+    h('h2', { text: 'Aucune séance pour l\'instant' }),
+    h('p', { class: 'muted', text: 'MonProf se remplit avec le bilan que le prof d\'anglais envoie après chaque cours. Ouvrez-le ici pour voir votre évolution, ce qu\'on a appris et ce qui reste à bosser.' }),
+    h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/ajouter', text: 'Ajouter un bilan' })));
 }
+
+const puces = (titreBloc, lignes) => lignes && lignes.length ? h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: titreBloc }), h('ul', { class: 'puces' }, lignes.map(x => h('li', { text: x })))) : null;
 
 function vueEvolution() {
   const e = S.data.evolution;
   if (!e.lecons) return shell('Mon évolution', vide());
-  const heures = e.minutes >= 60 ? `${Math.floor(e.minutes / 60)} h ${pad(e.minutes % 60)}` : `${e.minutes} min`;
-  const rythme = e.depuis === 0 ? 'Leçon aujourd\'hui' : e.depuis === 1 ? 'Dernière leçon hier' : e.depuis > 1 ? `Dernière leçon il y a ${e.depuis} jours` : 'Prochaine leçon à venir';
-  const notes = e.serie.filter(p => p.moyenne != null).map(p => ({ date: p.date, y: p.moyenne, label: p.theme }));
-  const cumul = e.serie.map(p => ({ date: p.date, y: p.appris, label: p.theme }));
-  const comps = e.competences.filter(c => c.note != null);
+  const der = S.data.lecons[S.data.lecons.length - 1];
+  const rythme = e.depuis === 0 ? 'Séance aujourd\'hui' : e.depuis === 1 ? 'Dernière séance hier' : e.depuis > 1 ? `Dernière séance il y a ${e.depuis} jours` : 'Prochaine séance à venir';
+  const cumul = e.serie.map(p => ({ date: p.date, y: p.appris, label: p.numero ? `séance ${p.numero}` : 'séance' }));
+  const pr = der.prochaine;
   shell('Mon évolution',
     h('div', { class: 'card hero' },
       h('div', { class: 'niveau' + (e.niveau ? '' : ' vide'), 'aria-label': 'Niveau', text: e.niveau || '?' }),
       h('div', { class: 'grow' },
         h('h2', { text: e.niveau ? `Niveau ${e.niveau}` : 'Niveau pas encore estimé' }),
-        h('p', { class: 'muted', text: `${rythme} · ${pluriel(e.recentes, 'leçon')} sur 30 jours` }),
-        e.niveaux.length > 1 ? h('p', { class: 'small muted', text: e.niveaux.map(n => `${n.niveau} le ${fr(n.date)}`).join(' → ') }) : null)),
+        h('p', { class: 'muted', text: `${rythme} · ${pluriel(e.recentes, 'séance')} sur 30 jours` }),
+        e.niveaux.length > 1 ? h('p', { class: 'small muted', text: e.niveaux.map(n => `${n.niveau} le ${fr(n.date)}`).join(' → ') }) : null),
+      der.commentaire ? h('p', { class: 'large', text: der.commentaire }) : null),
     h('div', { class: 'tuiles' },
-      h('div', { class: 'tuile' }, h('b', { text: String(e.lecons) }), h('span', { text: e.lecons > 1 ? 'leçons' : 'leçon' })),
-      h('div', { class: 'tuile' }, h('b', { text: heures }), h('span', { text: 'de cours' })),
-      h('a', { class: 'tuile', href: '#/appris' }, h('b', { text: String(e.appris) }), h('span', { text: 'mots et règles appris' })),
+      h('a', { class: 'tuile', href: '#/appris' }, h('b', { text: String(e.lecons) }), h('span', { text: e.lecons > 1 ? 'séances' : 'séance' })),
+      h('a', { class: 'tuile', href: '#/appris' }, h('b', { text: String(e.appris) }), h('span', { text: 'expressions, mots et règles appris' })),
       h('a', { class: 'tuile rouge', href: '#/bosser' }, h('b', { text: String(e.aTravailler) }), h('span', { text: e.aTravailler > 1 ? 'points à bosser' : 'point à bosser' })),
-      h('a', { class: 'tuile vert', href: '#/bosser' }, h('b', { text: String(e.acquis) }), h('span', { text: e.acquis > 1 ? 'points acquis' : 'point acquis' })),
-      h('a', { class: 'tuile', href: '#/reviser' }, h('b', { text: String(e.dues) }), h('span', { text: e.dues > 1 ? 'cartes à revoir' : 'carte à revoir' }))),
-    notes.length ? h('section', {}, h('h2', { class: 'h2', text: 'Note moyenne par leçon (sur 5)' }), h('div', { class: 'card' }, courbe(notes, { max: 5, unite: ' / 5', titre: 'Note moyenne par leçon' }))) : null,
-    comps.length ? h('section', {}, h('h2', { class: 'h2', text: 'Compétences, dernière note (sur 5)' }),
-      h('div', { class: 'card' }, comps.map(c => {
-        const bar = h('i'); bar.style.width = (c.note / 5 * 100) + '%';
-        const delta = c.note - c.debut;
-        return h('div', { class: 'comp' }, h('span', { text: COMP[c.nom] }), h('div', { class: 'rail' }, bar),
-          h('span', { class: 'val' }, h('b', { text: String(c.note) }), delta ? ` (${delta > 0 ? '+' : '−'}${Math.abs(delta)})` : ''));
-      }), h('p', { class: 'small muted', text: 'Entre parenthèses : l\'écart avec la première note.' }))) : null,
-    h('section', {}, h('h2', { class: 'h2', text: 'Mots et règles appris, en tout' }), h('div', { class: 'card stack' },
-      courbe(cumul, { unite: '', titre: 'Mots et règles appris, cumul' }),
-      h('div', { class: 'chips' }, Object.entries(e.parType).map(([t, n]) => h('span', { class: 'tag', text: `${TYPES[t] || t} : ${n}` }))))),
+      h('a', { class: 'tuile vert', href: '#/bosser' }, h('b', { text: String(e.acquis) }), h('span', { text: e.acquis > 1 ? 'points maîtrisés' : 'point maîtrisé' })),
+      h('a', { class: 'tuile', href: '#/reviser' }, h('b', { text: String(e.dues) }), h('span', { text: `${e.dues > 1 ? 'cartes' : 'carte'} à revoir sur ${e.cartes}` })),
+      h('a', { class: 'tuile vert', href: '#/reviser' }, h('b', { text: String(e.sues) }), h('span', { text: e.sues > 1 ? 'cartes bien sues' : 'carte bien sue' }))),
+    pr.ouverture || pr.objectifs.length || pr.rythme ? h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: 'Prochaine séance' }),
+      pr.ouverture ? h('p', { text: pr.ouverture }) : null,
+      pr.objectifs.length ? h('ul', { class: 'puces' }, pr.objectifs.map(x => h('li', { text: x }))) : null,
+      pr.rythme ? h('p', { class: 'small muted', text: `Rythme conseillé : ${pr.rythme}` }) : null) : null,
+    puces(`Progrès pendant la séance du ${fr(der.date)}`, der.progres),
+    puces('Points forts', der.forts),
+    h('section', {}, h('h2', { class: 'h2', text: 'Expressions, mots et règles appris, en tout' }), h('div', { class: 'card stack' },
+      courbe(cumul, { unite: '', titre: 'Points appris, cumul' }),
+      h('div', { class: 'chips' }, Object.keys(TYPES).filter(k => e.parType[k]).map(k => h('span', { class: 'tag', text: `${TYPES[k]} : ${e.parType[k]}` }))))),
     h('details', {}, h('summary', { text: 'Voir les chiffres' }), h('div', { class: 'card defile' },
-      h('table', { class: 'chiffres' }, h('thead', {}, h('tr', {}, ['Date', 'Leçon', 'Moyenne', ...Object.values(COMP), 'Appris'].map(t => h('th', { text: t })))),
-        h('tbody', {}, e.serie.map(p => h('tr', {}, [fr(p.date), p.theme, p.moyenne == null ? '–' : String(p.moyenne).replace('.', ','), ...Object.keys(COMP).map(k => p.notes[k] ?? '–'), p.appris].map(t => h('td', { text: String(t) })))))))));
+      h('table', { class: 'chiffres' }, h('thead', {}, h('tr', {}, ['Date', 'Séance', 'Appris en tout', 'Points à bosser'].map(x => h('th', { text: x })))),
+        h('tbody', {}, e.serie.map(p => h('tr', {}, [fr(p.date), p.numero || '–', p.appris, p.aBosser].map(x => h('td', { text: String(x) })))))))));
 }
 
 // ---------- Appris ----------
 
 function ligneItem(it, date) {
   return h('div', { class: 'item' },
-    h('div', { class: 'row' }, h('span', { class: 'en grow', text: it.en, lang: 'en' }), h('span', { class: 'tag', text: TYPES[it.type] || it.type }), date ? h('span', { class: 'small muted', text: fr(date, true) }) : null),
-    it.fr ? h('div', { text: it.fr }) : null,
+    h('div', { class: 'row' }, h('span', { class: 'en grow', text: it.en || it.fr, lang: it.en ? 'en' : 'fr' }), h('span', { class: 'tag', text: TYPES[it.type] || it.type }), date ? h('span', { class: 'small muted', text: fr(date, true) }) : null),
+    it.en && it.fr ? h('div', { text: it.fr }) : null,
     it.exemple ? h('div', { class: 'ex', text: it.exemple, lang: 'en' }) : null,
     it.note ? h('div', { class: 'small muted', text: it.note }) : null);
 }
@@ -254,26 +260,26 @@ function vueAppris() {
   const zone = h('div', { class: 'stack' });
   const liste = () => {
     const q = S.cherche.trim().toLowerCase();
-    const garde = it => (!S.filtre || it.type === S.filtre) && (!q || [it.en, it.fr, it.exemple, it.note].some(t => t.toLowerCase().includes(q)));
+    const garde = it => (!S.filtre || it.type === S.filtre) && (!q || [it.en, it.fr, it.exemple, it.note].some(x => x.toLowerCase().includes(q)));
     if (q || S.filtre) {
       const trouves = lecons.flatMap(l => l.appris.filter(garde).map(it => ligneItem(it, l.date)));
       zone.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'muted small', text: pluriel(trouves.length, 'résultat') }), trouves));
     } else {
       zone.replaceChildren(...lecons.map((l, i) => h('details', { class: 'card lecon', open: i === 0 },
-        h('summary', {}, h('span', { class: 'titre' }, h('b', { text: l.theme }), h('br'), h('span', { class: 'small muted', text: [fr(l.date), l.duree ? `${l.duree} min` : '', l.niveau, pluriel(l.appris.length, 'point')].filter(Boolean).join(' · ') }))),
-        l.resume ? h('p', { text: l.resume }) : null,
-        l.appris.map(it => ligneItem(it)),
-        l.a_travailler.length ? h('p', { class: 'small' }, h('span', { class: 'tag rouge', text: 'À bosser' }), ' ' + l.a_travailler.map(t => t.sujet).join(' · ')) : null,
-        l.acquis.length ? h('p', { class: 'small' }, h('span', { class: 'tag vert', text: 'Acquis' }), ' ' + l.acquis.join(' · ')) : null,
-        h('div', { class: 'row' }, h('button', { class: 'btn petit danger', type: 'button', text: 'Supprimer cette leçon', onclick: async () => {
-          if (!confirm(`Supprimer la leçon « ${l.theme} » du ${fr(l.date)} ? Ses cartes de révision partent avec.`)) return;
-          try { await api('DELETE', '/api/lecon/' + l.id); await charger(); render(); toast('Leçon supprimée.'); } catch (e) { toast(e.message); }
+        h('summary', {}, h('span', { class: 'titre' }, h('b', { text: titre(l) }), h('br'), h('span', { class: 'small muted', text: [fr(l.date), l.mode, l.niveau, pluriel(l.appris.length, 'point')].filter(Boolean).join(' · ') }))),
+        l.genre ? h('p', { class: 'muted', text: l.genre.charAt(0).toUpperCase() + l.genre.slice(1) }) : null,
+        l.themes.length ? h('div', { class: 'chips' }, l.themes.map(x => h('span', { class: 'tag', text: x }))) : null,
+        Object.keys(TYPES).filter(k => l.appris.some(it => it.type === k)).map(k => [h('h3', { class: 'h2', text: TYPES[k] }), l.appris.filter(it => it.type === k).map(it => ligneItem(it))]),
+        l.a_bosser.length ? h('p', { class: 'small' }, h('span', { class: 'tag rouge', text: 'À bosser' }), ' ' + l.a_bosser.map(x => x.sujet).join(' · ')) : null,
+        h('div', { class: 'row' }, h('button', { class: 'btn petit danger', type: 'button', text: 'Supprimer cette séance', onclick: async () => {
+          if (!confirm(`Supprimer « ${titre(l)} » du ${fr(l.date)} ? Ses cartes de révision partent avec.`)) return;
+          try { await api('DELETE', '/api/lecon/' + l.id); await charger(); render(); toast('Séance supprimée.'); } catch (e) { toast(e.message); }
         } })))));
     }
   };
   const chips = h('div', { class: 'chips' });
-  const peindre = () => chips.replaceChildren(...[['', 'Tout'], ...Object.entries(TYPES)].map(([t, nom]) =>
-    h('button', { class: 'chip' + (S.filtre === t ? ' on' : ''), type: 'button', 'aria-pressed': String(S.filtre === t), text: nom, onclick: () => { S.filtre = t; peindre(); liste(); } })));
+  const peindre = () => chips.replaceChildren(...[['', 'Tout'], ...Object.entries(TYPES)].map(([k, nom]) =>
+    h('button', { class: 'chip' + (S.filtre === k ? ' on' : ''), type: 'button', 'aria-pressed': String(S.filtre === k), text: nom, onclick: () => { S.filtre = k; peindre(); liste(); } })));
   peindre(); liste();
   shell('Ce qu\'on a appris',
     h('input', { type: 'search', placeholder: 'Chercher un mot, en anglais ou en français', 'aria-label': 'Chercher', value: S.cherche, oninput: ev => { S.cherche = ev.target.value; liste(); } }),
@@ -283,26 +289,23 @@ function vueAppris() {
 // ---------- À bosser ----------
 
 function briefing(points) {
-  const lignes = points.map(p => {
-    const v = p.vus[p.vus.length - 1];
-    return `- ${p.sujet} (vu ${p.fois} fois, dernière fois le ${fr(p.derniere)})${v.erreur ? ` ; ma faute : « ${v.erreur} »` : ''}`;
-  });
-  return `Points à travailler (MonProf), au ${fr(today())}. Fais-moi réviser ceux-ci en priorité, et reprends ces sujets mot pour mot dans le bilan :\n${lignes.join('\n')}`;
+  const lignes = points.map(p => `- ${p.sujet} (signalé ${p.fois} fois, dernière fois le ${fr(p.derniere)})`);
+  return `Points à bosser (MonProf), au ${fr(today())}. Fais-moi travailler ceux-ci en priorité. S'ils reviennent dans le bilan, garde exactement le même intitulé dans « point » :\n${lignes.join('\n')}`;
 }
 
 function cartePoint(p) {
   const v = p.vus[p.vus.length - 1];
   const basculer = async acquis => {
-    try { await api('PUT', '/api/point', { cle: p.cle, acquis, jour: today() }); await charger(); render(); toast(acquis ? 'Rangé dans les acquis.' : 'Remis à travailler.'); } catch (e) { toast(e.message); }
+    try { await api('PUT', '/api/point', { cle: p.cle, acquis, jour: today() }); await charger(); render(); toast(acquis ? 'Rangé dans les points maîtrisés.' : 'Remis à bosser.'); } catch (e) { toast(e.message); }
   };
-  return h('div', { class: `card stack point g${p.gravite}${p.acquis ? ' acquis' : ''}` },
+  return h('div', { class: `card stack point${p.priorite > 3 ? ' g1' : ''}${p.acquis ? ' acquis' : ''}` },
     h('div', { class: 'row' }, h('h3', { class: 'grow', text: p.sujet }),
-      p.acquis ? h('span', { class: 'tag vert', text: 'Acquis' }) : h('span', { class: 'tag' + (p.gravite > 1 ? ' rouge' : ''), text: ['', 'Petit défaut', 'À travailler', 'Gênant'][p.gravite] })),
-    h('p', { class: 'small muted', text: `Vu ${p.fois} fois · du ${fr(p.premiere)} au ${fr(p.derniere)}${p.acquis && p.acquisLe ? ` · acquis le ${fr(p.acquisLe)}` : ''}` }),
-    v.detail ? h('p', { text: v.detail }) : null,
-    [...new Map(p.vus.filter(x => x.erreur || x.correction).map(x => [x.erreur + '|' + x.correction, x])).values()].slice(-3).reverse().map(x => h('div', { class: 'faute', lang: 'en' }, x.erreur ? h('s', { text: x.erreur }) : null, x.correction ? h('b', { text: x.correction }) : null)),
+      p.acquis ? h('span', { class: 'tag vert', text: 'Maîtrisé' }) : h('span', { class: 'tag' + (p.priorite <= 3 ? ' rouge' : ''), text: `Priorité ${p.priorite}` })),
+    h('p', { class: 'small muted', text: (p.fois > 1 ? `Signalé ${p.fois} fois · du ${fr(p.premiere)} au ${fr(p.derniere)}` : `Signalé le ${fr(p.derniere)}`) + (p.acquis && p.acquisLe ? ` · maîtrisé le ${fr(p.acquisLe)}` : '') }),
+    v.constat ? h('p', { text: v.constat }) : null,
+    v.conseil ? h('div', { class: 'faute' }, h('span', { class: 'small muted', text: 'Conseil du prof' }), h('b', { text: v.conseil })) : null,
     h('div', { class: 'row' }, p.acquis
-      ? h('button', { class: 'btn petit', type: 'button', text: 'Remettre à travailler', onclick: () => basculer(false) })
+      ? h('button', { class: 'btn petit', type: 'button', text: 'Remettre à bosser', onclick: () => basculer(false) })
       : h('button', { class: 'btn petit', type: 'button', text: 'Je le maîtrise', onclick: () => basculer(true) })));
 }
 
@@ -311,12 +314,12 @@ function vueBosser() {
   if (!S.data.lecons.length) return shell('Ce que je dois bosser', vide());
   const cours = pts.filter(p => !p.acquis), acquis = pts.filter(p => p.acquis);
   shell('Ce que je dois bosser',
-    cours.length ? h('div', { class: 'row' }, h('p', { class: 'grow muted', text: `${pluriel(cours.length, 'point')} en cours, les plus gênants d'abord.` }),
+    cours.length ? h('div', { class: 'row' }, h('p', { class: 'grow muted', text: `${pluriel(cours.length, 'point')} en cours, dans l'ordre de priorité du prof.` }),
       h('button', { class: 'btn petit', type: 'button', text: 'Copier pour le prof', onclick: () => copier(briefing(cours)) }),
       h('a', { class: 'btn petit primary', href: '#/reviser', text: 'Réviser' }))
-      : h('div', { class: 'card' }, h('p', { text: 'Rien à bosser pour l\'instant : le prof n\'a signalé aucun point faible en cours.' })),
+      : h('div', { class: 'card' }, h('p', { text: 'Rien à bosser pour l\'instant : aucun point en cours.' })),
     cours.map(cartePoint),
-    acquis.length ? h('details', {}, h('summary', { text: `Acquis (${acquis.length})` }), h('div', { class: 'stack' }, acquis.map(cartePoint))) : null);
+    acquis.length ? h('details', {}, h('summary', { text: `Maîtrisés (${acquis.length})` }), h('div', { class: 'stack' }, acquis.map(cartePoint))) : null);
 }
 
 // ---------- Réviser ----------
@@ -332,12 +335,13 @@ async function vueReviser() {
   }
   const R = S.rev;
   if (!R.total) return shell('Réviser', h('div', { class: 'card stack' }, h('h2', { text: 'Pas encore de cartes' }),
-    h('p', { class: 'muted', text: 'Les cartes viennent des bilans : une par mot appris avec sa traduction, une par faute corrigée.' })));
+    h('p', { class: 'muted', text: 'Les cartes viennent des bilans : les phrases à réviser choisies par le prof, puis les expressions et les mots appris.' })));
   if (!R.file.length) {
     const reste = R.dues - R.n;
     return shell('Réviser', h('div', { class: 'card stack' },
-      h('h2', { text: R.fait ? 'Séance terminée' : 'Rien à revoir aujourd\'hui' }),
-      R.fait ? h('p', { text: `${pluriel(R.bon, 'carte sue', 'cartes sues')}, ${pluriel(R.rate, 'à revoir', 'à revoir')}.` }) : h('p', { class: 'muted', text: `Les ${R.total} cartes sont à jour. Revenez demain.` }),
+      h('h2', { text: R.fait ? 'Série terminée' : 'Rien à revoir aujourd\'hui' }),
+      R.fait ? h('p', { text: `${pluriel(R.bon, 'carte sue', 'cartes sues')} du premier coup, ${R.rate} à revoir.` }) : h('p', { class: 'muted', text: `Les ${R.total} cartes sont à jour. Revenez demain.` }),
+      R.fait && reste > 0 ? h('p', { class: 'muted', text: `Encore ${pluriel(reste, 'carte')} à voir aujourd'hui.` }) : null,
       h('div', { class: 'row' }, R.fait && (reste > 0 || R.rate) ? h('button', { class: 'btn primary', type: 'button', text: 'Continuer', onclick: () => { S.rev = null; vueReviser(); } }) : null,
         h('a', { class: 'btn', href: '#/', text: 'Mon évolution' }))));
   }
@@ -346,7 +350,7 @@ async function vueReviser() {
     try { await api('POST', '/api/revision', { cle: c.cle, ok, jour: today() }); } catch (e) { return toast(e.message); }
     R.file.shift(); R.vue = false;
     if (ok) R.bon += R.repasse.has(c.cle) ? 0 : 1;
-    else if (!R.repasse.has(c.cle)) { R.rate++; R.repasse.add(c.cle); R.file.push(c); } // une ratée repasse une fois en fin de séance
+    else if (!R.repasse.has(c.cle)) { R.rate++; R.repasse.add(c.cle); R.file.push(c); } // une ratée repasse une fois en fin de série
     R.fait++;
     if (!R.file.length) { try { await charger(); } catch (e) { /* les pastilles se mettront à jour plus tard */ } }
     if (route() === 'reviser') vueReviser();
@@ -355,8 +359,8 @@ async function vueReviser() {
   shell('Réviser',
     h('div', { class: 'row' }, h('div', { class: 'avance grow' }, bar), h('span', { class: 'small muted', text: `${R.fait + 1} / ${R.fait + R.file.length}` })),
     h('div', { class: 'card carte' },
-      h('span', { class: 'tag' + (c.faute ? ' rouge' : ''), text: c.faute ? 'Corrigez cette phrase' : `${TYPES[c.type] || c.type} · dites-le en anglais` }),
-      h('div', { class: 'recto' + (c.faute && R.vue ? ' barre' : ''), text: c.recto, lang: c.faute ? 'en' : 'fr' }),
+      h('span', { class: 'tag', text: `${c.phrase ? 'Phrase' : (TYPES[c.type] || c.type)} · dites-le en anglais` }),
+      h('div', { class: 'recto', text: c.recto, lang: 'fr' }),
       R.vue ? [h('div', { class: 'verso', text: c.verso, lang: 'en' }),
         c.exemple ? h('div', { class: 'muted', text: c.exemple }) : null,
         c.note ? h('div', { class: 'small muted', text: c.note }) : null] : null),
@@ -367,46 +371,64 @@ async function vueReviser() {
 
 // ---------- Ajouter un bilan ----------
 
+/* L'appli Android appelle cette fonction quand on ouvre un fichier de bilan avec MonProf. */
+window.recevoirBilan = texte => {
+  S.recu = String(texte || '');
+  if (!S.data) return; // sera repris après le chargement
+  if (route() === 'ajouter') vueAjouter(); else location.hash = '#/ajouter';
+};
+
 function vueAjouter() {
-  const zone = h('textarea', { 'aria-label': 'Bilan du prof', placeholder: 'Collez ici le bilan donné par le prof (le bloc qui commence par { "monprof": 1 …).', spellcheck: 'false' });
+  const zone = h('textarea', { 'aria-label': 'Bilan du prof', placeholder: 'Ou collez ici le bilan du prof (le texte qui commence par { "format": "monprof-bilan" …).', spellcheck: 'false' });
   const retour = h('div', { class: 'stack' });
   const verifier = async () => {
     retour.replaceChildren(h('p', { class: 'muted', text: 'Vérification…' }));
     try {
       const { lecon: l, existe } = await api('POST', '/api/bilans', { texte: zone.value });
+      const cartes = l.revisions.length + l.appris.filter(i => i.en && i.fr).length;
       retour.replaceChildren(h('div', { class: 'card stack' },
-        h('h2', { text: l.theme }),
-        h('p', { class: 'muted', text: [fr(l.date), l.duree ? `${l.duree} min` : '', l.niveau ? `niveau ${l.niveau}` : ''].filter(Boolean).join(' · ') }),
-        l.resume ? h('p', { text: l.resume }) : null,
-        h('div', { class: 'chips' }, h('span', { class: 'tag', text: `${pluriel(l.appris.length, 'point appris', 'points appris')}` }), h('span', { class: 'tag rouge', text: `${l.a_travailler.length} à bosser` }), h('span', { class: 'tag vert', text: `${pluriel(l.acquis.length, 'acquis', 'acquis')}` })),
-        l.appris.filter(i => !i.fr).length ? h('p', { class: 'small muted', text: `${pluriel(l.appris.filter(i => !i.fr).length, 'point')} sans traduction : pas de carte de révision pour ceux-là.` }) : null,
-        existe ? h('p', { class: 'erreur', text: 'Une leçon du même jour et du même thème existe déjà : elle sera remplacée.' }) : null,
-        h('button', { class: 'btn primary', type: 'button', text: existe ? 'Remplacer la leçon' : 'Enregistrer la leçon', onclick: async ev => {
+        h('h2', { text: titre(l) }),
+        h('p', { class: 'muted', text: [fr(l.date), l.mode, l.niveau ? `niveau ${l.niveau}` : ''].filter(Boolean).join(' · ') }),
+        l.commentaire ? h('p', { text: l.commentaire }) : null,
+        h('div', { class: 'chips' }, h('span', { class: 'tag', text: pluriel(l.appris.length, 'point appris', 'points appris') }), h('span', { class: 'tag rouge', text: `${l.a_bosser.length} à bosser` }), h('span', { class: 'tag vert', text: pluriel(cartes, 'carte de révision', 'cartes de révision') })),
+        existe ? h('p', { class: 'erreur', text: 'Le bilan de cette séance est déjà enregistré : il sera remplacé.' }) : null,
+        h('button', { class: 'btn primary', type: 'button', text: existe ? 'Remplacer la séance' : 'Enregistrer la séance', onclick: async ev => {
           ev.target.disabled = true;
-          try { await api('POST', '/api/bilans', { texte: zone.value, enregistrer: true }); await charger(); location.hash = '#/appris'; toast('Leçon enregistrée.'); }
+          try { await api('POST', '/api/bilans', { texte: zone.value, enregistrer: true }); await charger(); location.hash = '#/'; toast('Séance enregistrée.'); }
           catch (e) { ev.target.disabled = false; toast(e.message); }
         } })));
     } catch (e) { retour.replaceChildren(h('p', { class: 'erreur', role: 'alert', text: e.message })); }
   };
+  const fichier = h('input', { type: 'file', accept: '.json,application/json,text/plain', class: 'sr', tabindex: '-1', 'aria-hidden': 'true', onchange: async ev => {
+    const f = ev.target.files[0]; ev.target.value = '';
+    if (!f) return;
+    if (f.size > 200 * 1024) return toast('Ce fichier est trop gros pour un bilan.');
+    zone.value = await f.text(); verifier();
+  } });
   shell('Ajouter un bilan',
-    h('p', { class: 'muted', text: 'À la fin de la leçon, demandez « bilan » au prof, copiez sa réponse et collez-la ici. Rien n\'est enregistré avant la vérification.' }),
-    zone, h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', text: 'Vérifier', onclick: verifier }),
-      h('a', { class: 'btn', href: '#/reglages', text: 'Consigne pour le prof' })), retour);
+    h('p', { class: 'muted', text: 'Ouvrez le fichier que le prof envoie après le cours. Rien n\'est enregistré avant la vérification.' }),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', text: 'Choisir le fichier du prof', onclick: () => NATIF ? window.MonProfNative.choisirFichier() : fichier.click() }), fichier),
+    zone, h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Vérifier le texte collé', onclick: verifier })), retour);
+  if (S.recu) { zone.value = S.recu; S.recu = ''; verifier(); }
 }
 
 // ---------- Réglages ----------
 
-async function vueReglages() {
-  const pre = h('pre', { class: 'consigne', text: 'Chargement…' });
+function vueReglages() {
+  let ligne = null;
+  if (NATIF) {
+    let i = {};
+    try { i = JSON.parse(window.MonProfNative.info()); } catch (e) { /* pas d'information de version */ }
+    const d = new Date(i.date);
+    ligne = h('p', { class: 'small muted version', text: `MonProf ${i.version || ''}` + (i.date && !isNaN(d) ? ` · mise à jour le ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}:${pad(d.getMinutes())}` : '') });
+  }
   shell('Réglages',
-    h('section', { class: 'card stack' }, h('h2', { text: 'Consigne pour le prof' }),
-      h('p', { class: 'muted', text: 'À coller une seule fois dans les instructions du projet du prof d\'anglais. Il écrira alors un bilan à la fin de chaque leçon.' }),
-      pre, h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', text: 'Copier la consigne', onclick: () => copier(pre.textContent) }))),
-    h('section', { class: 'card stack' }, h('h2', { text: 'Compte' }),
+    NATIF ? null : h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: 'Compte' }),
       h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Se déconnecter', onclick: async () => { try { await api('POST', '/api/deconnexion'); } catch (e) { /* déjà déconnecté */ } S.data = null; showLogin(); } }))),
-    h('section', { class: 'card stack' }, h('h2', { text: 'À propos' }),
-      h('p', { class: 'muted', text: 'MonProf suit mes leçons d\'anglais : ce qu\'on a appris, ce qui reste à bosser, et des cartes pour réviser. Les données restent sur le Zima.' })));
-  try { pre.textContent = await (await fetch('consigne.txt')).text(); } catch (e) { pre.textContent = 'Consigne introuvable.'; }
+    h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: 'À propos' }),
+      h('p', { class: 'muted', text: 'MonProf suit mes cours d\'anglais à partir des bilans du prof : mon évolution, ce qu\'on a appris, ce qui reste à bosser, et des cartes pour réviser.' }),
+      h('p', { class: 'muted', text: NATIF ? 'Tout reste sur ce téléphone : l\'appli n\'a pas accès à internet.' : 'Les données restent sur le Zima.' })),
+    ligne);
 }
 
 // ---------- Connexion ----------
@@ -422,9 +444,14 @@ function showLogin() {
   code.focus();
 }
 
-async function start() { await charger(); render(); }
+async function start() { await charger(); if (S.recu) location.hash = '#/ajouter'; render(); }
 
 (async function boot() {
+  if (NATIF) {
+    try { await start(); } catch (e) { $('#app').replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card stack' }, h('h1', { text: 'MonProf' }), h('p', { class: 'erreur', text: e.message })))); }
+    window.MonProfNative.pret();
+    return;
+  }
   renderBadge(); checkVersion();
   try {
     const e = await (await fetch('/api/etat', { credentials: 'same-origin' })).json();

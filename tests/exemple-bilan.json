@@ -1,20 +1,43 @@
 {
-  "monprof": 1,
-  "date": "2026-12-15",
-  "duree_min": 35,
-  "niveau": "A2",
-  "theme": "Au restaurant",
-  "resume": "Commander un repas, demander l'addition, parler de ce qu'on a mangé hier.",
-  "appris": [
-    { "type": "vocabulaire", "en": "the bill", "fr": "l'addition", "exemple": "Can I have the bill, please?", "note": "" },
-    { "type": "vocabulaire", "en": "a starter", "fr": "une entrée", "exemple": "I'd like the soup as a starter.", "note": "" },
-    { "type": "expression", "en": "I'd like…", "fr": "Je voudrais…", "exemple": "I'd like a table for two.", "note": "Plus poli que « I want »." },
-    { "type": "grammaire", "en": "Past simple of irregular verbs", "fr": "Prétérit des verbes irréguliers", "exemple": "I ate fish yesterday.", "note": "" }
+  "format": "monprof-bilan",
+  "version": 1,
+  "seance": {
+    "date": "2026-12-15",
+    "numero": 1,
+    "mode": "vocal",
+    "type": "conversation corrigée",
+    "themes": ["au restaurant", "le week-end"]
+  },
+  "evolution": {
+    "niveau_estime": "A2",
+    "commentaire": "Exemple inventé pour les essais : comprend bien, hésite au passé.",
+    "points_forts": ["Comprend les questions simples"],
+    "progres_pendant_la_seance": ["« I'd like » employé sans aide en fin de séance"]
+  },
+  "appris": {
+    "expressions": [
+      {"en": "I'd like…", "fr": "je voudrais…", "note": "plus poli que « I want »"},
+      {"en": "the bill, please", "fr": "l'addition, s'il vous plaît"}
+    ],
+    "vocabulaire_technique": [
+      {"en": "a starter", "fr": "une entrée"}
+    ],
+    "grammaire": [
+      {"regle": "Passé irrégulier", "exemple": "eat/ate, go/went"},
+      {"regle": "Après didn't, le verbe reste à la forme de base", "exemple": "I didn't eat"}
+    ]
+  },
+  "a_bosser": [
+    {"priorite": 1, "point": "Le passé des verbes irréguliers", "constat": "« I eated » dit deux fois.", "conseil": "I ate fish yesterday."},
+    {"priorite": 2, "point": "Le s final", "constat": "Oublié sur les pluriels.", "conseil": "Two starters."}
   ],
-  "a_travailler": [
-    { "sujet": "Present perfect ou prétérit", "detail": "Avec une date passée précise (yesterday, last week), on met le prétérit.", "erreur": "I have eaten fish yesterday", "correction": "I ate fish yesterday", "gravite": 3 },
-    { "sujet": "Prononciation de « th »", "detail": "La langue entre les dents.", "erreur": "", "correction": "", "gravite": 1 }
+  "revisions": [
+    {"fr": "Je voudrais une table pour deux.", "en": "I'd like a table for two."},
+    {"fr": "Hier, j'ai mangé du poisson.", "en": "Yesterday, I ate fish."}
   ],
-  "acquis": [],
-  "notes": { "comprehension": 3, "expression": 2, "grammaire": 2, "vocabulaire": 3, "prononciation": 2 }
+  "prochaine_seance": {
+    "ouverture": "Rappel des expressions du restaurant",
+    "objectifs": ["Trois nouveaux verbes irréguliers"],
+    "rythme_conseille": "15 à 20 minutes, plusieurs fois par semaine"
+  }
 }

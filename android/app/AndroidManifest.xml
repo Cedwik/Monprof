@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MonProf : aucune permission. L'appli ne va pas sur internet et ne lit que les fichiers qu'on lui ouvre. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.monprof.app">
+    <application
+        android:label="MonProf"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.MonProf"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/extraction"
+        android:extractNativeLibs="true"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- « Ouvrir avec MonProf » et « Partager vers MonProf » pour le fichier de bilan du prof -->
+            <intent-filter android:label="Ajouter à MonProf">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter android:label="Ajouter à MonProf">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
