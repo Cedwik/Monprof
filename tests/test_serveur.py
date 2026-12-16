@@ -120,14 +120,14 @@ check("ratée en premier, sue partie", j["dues"] == 5 and j["cartes"][0]["cle"] 
 # --- Profil : prénom et photo du menu ---
 PHOTO = "data:image/jpeg;base64," + "A" * 400
 st, j, _, _ = call("PUT", "/api/profil", {"nom": "  Cédric  ", "photo": PHOTO}, cookie=C)
-check("profil enregistré", st == 200 and j["profil"] == {"nom": "Cédric", "photo": PHOTO})
+check("profil enregistré", st == 200 and (j["profil"]["nom"], j["profil"]["photo"]) == ("Cédric", PHOTO))
 check("profil rendu avec le reste", call("GET", "/api/tout?jour=2026-12-16", cookie=C)[1]["profil"]["nom"] == "Cédric")
 for mauvaise in ["data:image/svg+xml;base64," + "A" * 400, "javascript:alert(1)", "https://exemple.invalid/a.jpg", "data:image/jpeg;base64,\"><script>", "data:image/jpeg;base64," + "A" * 200000]:
     check("photo refusée " + mauvaise[:28], call("PUT", "/api/profil", {"photo": mauvaise}, cookie=C)[0] == 400)
 check("photo pas une chaîne", call("PUT", "/api/profil", {"photo": 3}, cookie=C)[0] == 400)
 check("photo refusée : l'ancienne reste", call("GET", "/api/tout?jour=2026-12-16", cookie=C)[1]["profil"]["photo"] == PHOTO)
 st, j, _, _ = call("PUT", "/api/profil", {"photo": ""}, cookie=C)
-check("photo retirée, prénom gardé", j["profil"] == {"nom": "Cédric", "photo": ""})
+check("photo retirée, prénom gardé", (j["profil"]["nom"], j["profil"]["photo"]) == ("Cédric", ""))
 check("prénom plafonné à 40", len(call("PUT", "/api/profil", {"nom": "x" * 500}, cookie=C)[1]["profil"]["nom"]) == 40)
 check("profil sans connexion", call("PUT", "/api/profil", {"nom": "x"})[0] == 401)
 
@@ -143,12 +143,46 @@ check("comparaison : phrase vide refusée", call("POST", "/api/comparer", {"atte
 check("comparaison : types inattendus", call("POST", "/api/comparer", {"attendu": "Hello", "entendus": "non"}, cookie=C)[0] == 200)
 check("comparaison sans connexion", call("POST", "/api/comparer", {"attendu": "Hello", "entendus": []})[0] == 401)
 
+# --- Synchronisation avec l'appli (identifiée par le code, dans un en-tête) ---
+def synchro(etat, code=CODE, entete=True):
+    rq = urllib.request.Request(BASE + "/api/synchro", data=json.dumps(etat).encode(), method="POST")
+    if entete: rq.add_header("X-MonProf", "1")
+    if code is not None: rq.add_header("X-MonProf-Code", code)
+    rq.add_header("Content-Type", "application/json")
+    try: r = urllib.request.urlopen(rq, timeout=10)
+    except urllib.error.HTTPError as e: r = e
+    txt = r.read()
+    try: return (r.status if hasattr(r, "status") else r.code), json.loads(txt)
+    except Exception: return (r.status if hasattr(r, "status") else r.code), None
+VIDE = {"format": "monprof-synchro", "version": 1}
+check("synchro sans code", synchro(VIDE, code=None)[0] == 401)
+check("synchro sans en-tête de protection", synchro(VIDE, entete=False)[0] == 403)
+check("synchro, format inconnu", synchro({"format": "autre", "version": 1})[0] == 400)
+st, site = synchro(VIDE)
+check("synchro : le site rend son état", st == 200 and len(site["lecons"]) == 2 and site["profil"]["nom"] == "x" * 40 and len(site["cartes"]) == 2, str(site)[:200])
+tel = json.loads(json.dumps(site))
+nouvelle = json.loads(json.dumps(site["lecons"][1])); nouvelle.update(date="2026-12-20", numero=3, id=555, ajout=site["lecons"][1]["ajout"] + 10)
+tel["lecons"] = [nouvelle, {"date": "n'importe quoi"}]
+tel["profil"] = {"nom": "Cédric", "photo": "", "m": site["profil"]["m"] + 10}
+tel["supprimees"] = {site["lecons"][0]["date"] + "|0|" + "<img src=x onerror=alert(1)>".lower(): 9999999999999}
+st, commun = synchro(tel)
+check("synchro : séance du téléphone ajoutée, élément illisible ignoré", st == 200 and [l["date"] for l in commun["lecons"]][-1] == "2026-12-20", str([l["date"] for l in commun["lecons"]]))
+check("synchro : suppression venue du téléphone appliquée", len(commun["lecons"]) == 2 and "2026-12-08" not in [l["date"] for l in commun["lecons"]])
+check("synchro : profil le plus récent gardé", commun["profil"]["nom"] == "Cédric")
+st2, encore = synchro(commun)
+check("synchro : recommencer ne change rien", encore == commun)
+j = call("GET", "/api/tout?jour=2026-12-21", cookie=C)[1]
+check("synchro : visible sur le site", j["evolution"]["lecons"] == 2 and j["profil"]["nom"] == "Cédric")
+check("le code en en-tête n'ouvre que la synchronisation", urllib.request.Request and call("GET", "/api/tout?jour=2026-12-21")[0] == 401)
+ID2 = [l["id"] for l in j["lecons"] if l["date"] == "2026-12-20"][0]
+
 # --- Suppression ---
 check("leçon inconnue", call("DELETE", "/api/lecon/123", cookie=C)[0] == 404)
 check("identifiant illisible", call("DELETE", "/api/lecon/abc", cookie=C)[0] == 404)
 check("suppression", call("DELETE", f"/api/lecon/{ID2}", cookie=C)[0] == 200)
 j = call("GET", "/api/tout?jour=2026-12-16", cookie=C)[1]
 check("après suppression", j["evolution"]["lecons"] == 1 and j["evolution"]["cartes"] == 5 and j["points"][0]["fois"] == 1)
+check("suppression retenue pour la synchronisation", len(synchro(VIDE)[1]["supprimees"]) == 2)
 check("adresse inconnue", call("GET", "/api/nimporte", cookie=C)[0] == 404)
 
 # --- Un Content-Length énorme n'arrête pas le serveur ---
@@ -165,6 +199,7 @@ check("session fermée", call("GET", "/api/tout?jour=2026-12-16", cookie=C)[0] =
 codes = [call("POST", "/api/connexion", {"code": f"faux-{i}-000000"})[0] for i in range(6)]
 check("blocage après 5 essais", codes[-1] == 429 and codes[0] == 401, str(codes))
 check("bon code refusé pendant le blocage", call("POST", "/api/connexion", {"code": CODE})[0] == 429)
+check("synchro refusée pendant le blocage", synchro(VIDE)[0] == 429)
 
 print(f"{ok} contrôles réussis, {ko} échec(s)")
 sys.exit(1 if ko else 0)

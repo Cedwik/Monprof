@@ -21,6 +21,8 @@ const MAX_TRIES: u32 = 5;
 const LOCK_MINUTES: u64 = 15;
 const COOKIE: &str = "mp_session";
 const BODY_MAX: u64 = 300 * 1024;
+/// Synchronisation avec l'appli : tout l'état d'un coup (séances, cartes, photo de profil).
+const SYNCHRO_MAX: u64 = 5 * 1024 * 1024;
 
 struct Resp {
     status: u16,
@@ -232,19 +234,34 @@ fn serve(app: &App, mut rq: tiny_http::Request) {
         return send(rq, static_file(app, name));
     }
 
-    // Lecture du corps, plafonnée
-    if rq.body_length().is_some_and(|l| l as u64 > BODY_MAX) {
+    // L'appli Android s'identifie par le code d'accès, dans un en-tête (jamais dans l'adresse), pour la synchronisation seulement.
+    let mut connecte = app.connecte(&token);
+    if let Some(code) = header(&rq, "X-MonProf-Code").filter(|_| path == "/api/synchro" && !connecte) {
+        if app.locked_out(ip) {
+            return send(rq, Resp::err(429, "Trop d'essais. Réessayez dans 15 minutes."));
+        }
+        if same(&sha(code.trim().as_bytes()), &app.code_hash) {
+            lock(&app.tries).remove(&ip);
+            connecte = true;
+        } else {
+            app.failed(ip);
+            std::thread::sleep(Duration::from_millis(600));
+            return send(rq, Resp::err(401, "Code incorrect."));
+        }
+    }
+    // Lecture du corps, plafonnée (le plafond large ne vaut que pour une synchronisation déjà identifiée)
+    let max = if connecte && path == "/api/synchro" { SYNCHRO_MAX } else { BODY_MAX };
+    if rq.body_length().is_some_and(|l| l as u64 > max) {
         return send(rq, Resp::err(413, "Envoi trop gros."));
     }
     let mut body = Vec::new();
-    if rq.as_reader().take(BODY_MAX + 1).read_to_end(&mut body).is_err() || body.len() as u64 > BODY_MAX {
+    if rq.as_reader().take(max + 1).read_to_end(&mut body).is_err() || body.len() as u64 > max {
         return send(rq, Resp::err(413, "Envoi trop gros."));
     }
     // Protection contre les requêtes venues d'un autre site : un en-tête que seul notre script envoie.
     if method != "GET" && header(&rq, "X-MonProf").is_none() {
         return send(rq, Resp::err(403, "Requête refusée."));
     }
-    let connecte = app.connecte(&token);
     let efface = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
 
     match (method.as_str(), path.as_str()) {

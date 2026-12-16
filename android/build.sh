@@ -2,7 +2,7 @@
 # Fabrique l'APK de MonProf (lancé par GitHub Actions). Besoin : Android SDK et NDK, kotlinc, Rust avec la cible aarch64-linux-android.
 # Signature : seulement si KS_FILE et KS_PASS sont donnés par l'environnement (la clé n'est jamais dans le dépôt, il est public).
 set -euo pipefail
-VC=3; VN=0.3
+VC=4; VN=0.4
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:?ANDROID_HOME manquant}
 NDK=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:?NDK manquant}}
@@ -14,6 +14,9 @@ rm -rf build out && mkdir -p build/gen build/dex build/natif/lib/arm64-v8a build
 
 echo "1/5 Cœur Rust (arm64)"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+# la bibliothèque de chiffrement (ring, pour le HTTPS) se compile avec le compilateur C du NDK
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export AR_aarch64_linux_android="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 (cd rust && cargo build --release --locked --target aarch64-linux-android)
 cp rust/target/aarch64-linux-android/release/libmonprof.so build/natif/lib/arm64-v8a/

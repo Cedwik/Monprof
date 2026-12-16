@@ -30,7 +30,9 @@ import org.json.JSONObject
  * L'interface de MonProf : les pages du site, rangées dans l'appli, affichées sans réseau.
  * Chaque demande de la page passe par [Coeur] (Rust).
  * Une seule permission : le micro, pour le mode « Répéter », et seulement pendant qu'on répète.
- * La voix (lecture et reconnaissance) se fait sur le téléphone : l'appli n'a pas accès à internet.
+ * La voix (lecture et reconnaissance) se fait sur le téléphone.
+ * Le réseau ne sert qu'à une chose, et seulement si on l'a réglé : la synchronisation avec le site MonProf,
+ * faite par le cœur Rust, en HTTPS, vers une adresse Tailscale. La page, elle, ne peut joindre aucune adresse.
  */
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -40,6 +42,7 @@ class MainActivity : Activity() {
     private var voixPrete = false
     private var oreille: SpeechRecognizer? = null
     private var retourPhoto: ValueCallback<Array<Uri>>? = null
+    private var synchroEnCours = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,6 +112,39 @@ class MainActivity : Activity() {
         voix?.shutdown()
         oreille?.destroy()
         super.onDestroy()
+    }
+
+    // ---------- Site : synchronisation (adresse dans les préférences, code dans le coffre) ----------
+
+    private fun reglagesSite() = getSharedPreferences("site", MODE_PRIVATE)
+
+    private fun synchroniser(manuel: Boolean) {
+        if (synchroEnCours) return
+        val adresse = reglagesSite().getString("adresse", null)
+        val code = Coffre.lire(this)
+        if (adresse == null || code == null) {
+            if (manuel) finSynchro(JSONObject().put("ok", false).put("message", "Le site n'est pas encore réglé."), true)
+            return
+        }
+        synchroEnCours = true
+        Thread {
+            val reponse = try {
+                JSONObject(Coeur.synchroniser(adresse, code))
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("message", "La synchronisation n'a pas abouti.")
+            }
+            runOnUiThread {
+                synchroEnCours = false
+                finSynchro(reponse, manuel)
+            }
+        }.start()
+    }
+
+    private fun finSynchro(reponse: JSONObject, manuel: Boolean) {
+        val ok = reponse.optBoolean("ok")
+        reglagesSite().edit().putLong("quand", System.currentTimeMillis()).putBoolean("reussie", ok)
+            .putString("message", if (ok) "" else reponse.optString("message").take(200)).apply()
+        if (pagePrete) web.evaluateJavascript("window.synchroFinie && window.synchroFinie(${reponse.put("manuel", manuel)})", null)
     }
 
     // ---------- Voix : lire une phrase en anglais (aucune permission) ----------
@@ -286,6 +322,37 @@ class MainActivity : Activity() {
             startActivityForResult(choix, CHOIX_FICHIER)
         }
 
+        /** État de la liaison avec le site. Le code n'est jamais rendu à la page : seulement « enregistré ou non ». */
+        @JavascriptInterface
+        fun siteInfo(): String {
+            val r = reglagesSite()
+            return JSONObject().put("adresse", r.getString("adresse", "")).put("code", Coffre.present(this@MainActivity))
+                .put("quand", r.getLong("quand", 0)).put("reussie", r.getBoolean("reussie", false)).put("message", r.getString("message", "")).toString()
+        }
+
+        /** Enregistre l'adresse (vérifiée par le cœur) et, s'il est donné, le code (rangé dans le coffre). */
+        @JavascriptInterface
+        fun siteRegler(adresse: String, code: String): String {
+            val verif = JSONObject(Coeur.verifierAdresse(adresse.take(300)))
+            if (!verif.optBoolean("ok")) return verif.toString()
+            val c = code.trim()
+            if (c.isEmpty() && !Coffre.present(this@MainActivity)) return JSONObject().put("ok", false).put("message", "Entrez le code d'accès du site.").toString()
+            if (c.isNotEmpty() && (c.length < 8 || c.length > 200)) return JSONObject().put("ok", false).put("message", "Le code du site fait au moins 8 caractères.").toString()
+            return try {
+                if (c.isNotEmpty()) Coffre.ranger(this@MainActivity, c)
+                reglagesSite().edit().putString("adresse", verif.getString("adresse")).apply()
+                verif.toString()
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("message", "Le coffre du téléphone a refusé d'enregistrer le code.").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun siteOublier() = Coffre.oublier(this@MainActivity)
+
+        @JavascriptInterface
+        fun synchroniser(manuel: Boolean) = runOnUiThread { this@MainActivity.synchroniser(manuel) }
+
         @JavascriptInterface
         fun parler(texte: String, lent: Boolean) = runOnUiThread { this@MainActivity.parler(texte, lent) }
 
@@ -303,6 +370,7 @@ class MainActivity : Activity() {
             pagePrete = true
             bilanEnAttente?.let { montrer(it) }
             bilanEnAttente = null
+            this@MainActivity.synchroniser(false) // à l'ouverture, si un site est réglé
         }
     }
 

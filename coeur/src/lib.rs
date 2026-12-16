@@ -53,28 +53,33 @@ fn faire(d: &mut Data, method: &str, path: &str, query: &str, body: &[u8], now: 
         }
         ("DELETE", p) if p.starts_with("/api/lecon/") => {
             let id: i64 = p[11..].parse().map_err(|_| err(404, "Séance introuvable."))?;
-            if !d.supprimer(id).map_err(|m| err(500, &m))? {
+            if !d.supprimer(id, now).map_err(|m| err(500, &m))? {
                 return Err(err(404, "Séance introuvable."));
             }
             ok(json!({ "ok": true }))
         }
         ("PUT", "/api/point") => {
             let acquis = v["acquis"].as_bool().ok_or_else(|| err(400, "Réponse attendue : oui ou non."))?;
-            d.choisir(&field(&v, "cle"), acquis, &jour(&field(&v, "jour"))?).map_err(|m| err(404, &m))?;
+            d.choisir(&field(&v, "cle"), acquis, &jour(&field(&v, "jour"))?, now).map_err(|m| err(404, &m))?;
             ok(json!({ "ok": true }))
+        }
+        // Le téléphone envoie son état ; le site le fusionne et renvoie l'état commun.
+        ("POST", "/api/synchro") => {
+            d.fusionner(&v).map_err(|m| err(400, &m))?;
+            ok(d.etat_synchro())
         }
         ("PUT", "/api/profil") => {
             let texte = |k: &str| match v.get(k) {
                 None => Ok(None),
                 Some(x) => x.as_str().map(Some).ok_or_else(|| err(400, "Données illisibles.")),
             };
-            d.regler_profil(texte("nom")?, texte("photo")?).map_err(|m| err(400, &m))?;
+            d.regler_profil(texte("nom")?, texte("photo")?, now).map_err(|m| err(400, &m))?;
             ok(json!({ "profil": d.profil }))
         }
         ("GET", "/api/revision") => ok(d.a_revoir(&jour(&param(query, "jour"))?, 20)),
         ("POST", "/api/revision") => {
             let bon = v["ok"].as_bool().ok_or_else(|| err(400, "Réponse attendue : oui ou non."))?;
-            ok(d.repondre(&field(&v, "cle"), bon, &jour(&field(&v, "jour"))?).map_err(|m| err(404, &m))?)
+            ok(d.repondre(&field(&v, "cle"), bon, &jour(&field(&v, "jour"))?, now).map_err(|m| err(404, &m))?)
         }
         // Toutes les cartes, pour s'entraîner à répéter (sans toucher au calendrier des révisions).
         ("GET", "/api/cartes") => ok(d.toutes_cartes()),

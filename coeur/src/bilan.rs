@@ -7,6 +7,7 @@ use serde_json::Value;
 
 pub const TEXTE_MAX: usize = 200 * 1024;
 const NIVEAUX: [&str; 6] = ["A1", "A2", "B1", "B2", "C1", "C2"];
+const GENRES: [&str; 5] = ["expression", "vocabulaire", "grammaire", "prononciation", "autre"];
 
 /// Un point appris. Mot ou expression : « en » et « fr ». Règle de grammaire : « fr » (la règle) et « exemple ».
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -89,9 +90,44 @@ pub struct Lecon {
 }
 
 impl Lecon {
+    /// Identité d'une séance, la même sur le téléphone et sur le site.
+    pub fn cle_seance(&self) -> String {
+        format!("{}|{}|{}", self.date, self.numero, if self.numero > 0 { String::new() } else { cle(&self.themes.join("|")) })
+    }
+
+    /// Une séance reçue d'un autre appareil : mêmes vérifications que pour un bilan (date, longueurs, valeurs).
+    pub fn assainie(self) -> Option<Lecon> {
+        dates::parse(&self.date)?;
+        let lignes = |v: Vec<String>, n: usize, max: usize| -> Vec<String> { v.iter().map(|s| propre(s, max)).filter(|s| !s.is_empty()).take(n).collect() };
+        let niveau = self.niveau.to_uppercase();
+        Some(Lecon {
+            id: self.id.max(0),
+            date: self.date,
+            numero: self.numero.min(100_000),
+            mode: propre(&self.mode, 40),
+            genre: propre(&self.genre, 160),
+            themes: lignes(self.themes, 20, 80),
+            niveau: if NIVEAUX.contains(&niveau.as_str()) { niveau } else { String::new() },
+            commentaire: propre(&self.commentaire, 2000),
+            forts: lignes(self.forts, 30, 400),
+            progres: lignes(self.progres, 30, 400),
+            appris: self
+                .appris
+                .into_iter()
+                .take(400)
+                .map(|i| Item { genre: if GENRES.contains(&i.genre.as_str()) { i.genre } else { "autre".into() }, en: propre(&i.en, 300), fr: propre(&i.fr, 300), exemple: propre(&i.exemple, 500), note: propre(&i.note, 500) })
+                .filter(|i| !i.en.is_empty() || !i.fr.is_empty())
+                .collect(),
+            a_bosser: self.a_bosser.into_iter().take(60).map(|p| Point { sujet: propre(&p.sujet, 200), constat: propre(&p.constat, 800), conseil: propre(&p.conseil, 800), priorite: p.priorite.clamp(1, 99) }).filter(|p| !p.sujet.is_empty()).collect(),
+            revisions: self.revisions.into_iter().take(200).map(|r| Phrase { fr: propre(&r.fr, 300), en: propre(&r.en, 300) }).filter(|r| !r.fr.is_empty() && !r.en.is_empty()).collect(),
+            prochaine: Prochaine { ouverture: propre(&self.prochaine.ouverture, 400), objectifs: lignes(self.prochaine.objectifs, 20, 300), rythme: propre(&self.prochaine.rythme, 300) },
+            ajout: self.ajout.max(0),
+        })
+    }
+
     /// Deux bilans de la même séance (même jour, même numéro ; sans numéro : mêmes thèmes) se remplacent.
     pub fn meme_seance(&self, o: &Lecon) -> bool {
-        self.date == o.date && self.numero == o.numero && (self.numero > 0 || cle(&self.themes.join("|")) == cle(&o.themes.join("|")))
+        self.cle_seance() == o.cle_seance()
     }
 }
 

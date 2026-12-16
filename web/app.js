@@ -36,6 +36,7 @@ const ICONS = {
   son: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',
   personne: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01',
+  nuage: 'M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500a4.300 4.300 0 0 1-.500 8.500zM9.500 13l2.500-2.500 2.500 2.500M12 10.500v5',
   micro: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4',
 };
 const icon = n => s('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: ICONS[n] }));
@@ -292,7 +293,7 @@ function vueAppris() {
         l.a_bosser.length ? h('p', { class: 'small' }, h('span', { class: 'tag rouge', text: 'À bosser' }), ' ' + l.a_bosser.map(x => x.sujet).join(' · ')) : null,
         h('div', { class: 'row' }, h('button', { class: 'btn petit danger', type: 'button', text: 'Supprimer cette séance', onclick: async () => {
           if (!confirm(`Supprimer « ${titre(l)} » du ${fr(l.date)} ? Ses cartes de révision partent avec.`)) return;
-          try { await api('DELETE', '/api/lecon/' + l.id); await charger(); render(); toast('Séance supprimée.'); } catch (e) { toast(e.message); }
+          try { await api('DELETE', '/api/lecon/' + l.id); await charger(); render(); toast('Séance supprimée.'); synchroAuto(); } catch (e) { toast(e.message); }
         } })))));
     }
   };
@@ -315,7 +316,7 @@ function briefing(points) {
 function cartePoint(p) {
   const v = p.vus[p.vus.length - 1];
   const basculer = async acquis => {
-    try { await api('PUT', '/api/point', { cle: p.cle, acquis, jour: today() }); await charger(); render(); toast(acquis ? 'Rangé dans les points maîtrisés.' : 'Remis à bosser.'); } catch (e) { toast(e.message); }
+    try { await api('PUT', '/api/point', { cle: p.cle, acquis, jour: today() }); await charger(); render(); toast(acquis ? 'Rangé dans les points maîtrisés.' : 'Remis à bosser.'); synchroAuto(); } catch (e) { toast(e.message); }
   };
   return h('div', { class: `card stack point${p.priorite > 3 ? ' g1' : ''}${p.acquis ? ' acquis' : ''}` },
     h('div', { class: 'row' }, h('h3', { class: 'grow', text: p.sujet }),
@@ -371,7 +372,7 @@ async function vueReviser() {
     if (ok) R.bon += R.repasse.has(c.cle) ? 0 : 1;
     else if (!R.repasse.has(c.cle)) { R.rate++; R.repasse.add(c.cle); R.file.push(c); } // une ratée repasse une fois en fin de série
     R.fait++;
-    if (!R.file.length) { try { await charger(); } catch (e) { /* les pastilles se mettront à jour plus tard */ } }
+    if (!R.file.length) { try { await charger(); } catch (e) { /* les pastilles se mettront à jour plus tard */ } synchroAuto(); }
     if (route() === 'reviser') vueReviser();
   };
   const bar = h('i'); bar.style.width = (R.fait / (R.fait + R.file.length) * 100) + '%';
@@ -471,7 +472,7 @@ function vueAjouter() {
         existe ? h('p', { class: 'erreur', text: 'Le bilan de cette séance est déjà enregistré : il sera remplacé.' }) : null,
         h('button', { class: 'btn primary', type: 'button', text: existe ? 'Remplacer la séance' : 'Enregistrer la séance', onclick: async ev => {
           ev.target.disabled = true;
-          try { await api('POST', '/api/bilans', { texte: zone.value, enregistrer: true }); await charger(); location.hash = '#/'; toast('Séance enregistrée.'); }
+          try { await api('POST', '/api/bilans', { texte: zone.value, enregistrer: true }); await charger(); location.hash = '#/'; toast('Séance enregistrée.'); synchroAuto(); }
           catch (e) { ev.target.disabled = false; toast(e.message); }
         } })));
     } catch (e) { retour.replaceChildren(h('p', { class: 'erreur', role: 'alert', text: e.message })); }
@@ -491,7 +492,21 @@ function vueAjouter() {
 
 // ---------- Réglages ----------
 
-const RUBRIQUES = [['compte', 'Compte', 'personne'], ['apropos', 'À propos', 'info']];
+const RUBRIQUES = [['compte', 'Compte', 'personne'], ...(NATIF ? [['site', 'Site', 'nuage']] : []), ['apropos', 'À propos', 'info']];
+
+/* Appli : après un changement, on synchronise avec le site s'il est réglé (une seule fois pour plusieurs changements rapprochés). */
+let synchroTimer = 0;
+function synchroAuto() { if (!NATIF) return; clearTimeout(synchroTimer); synchroTimer = setTimeout(() => window.MonProfNative.synchroniser(false), 1500); }
+
+/* L'appli Android appelle cette fonction quand un échange avec le site est terminé. */
+window.synchroFinie = async o => {
+  if (!o) return;
+  if (o.ok && S.data) {
+    try { await charger(); } catch (e) { /* on garde l'affichage actuel */ }
+    if (['', 'appris', 'bosser', 'reglages'].includes(route())) render(); // sans déranger une révision ou un bilan en cours
+  } else if (route() === 'reglages') vueReglages();
+  if (o.manuel) toast(o.ok ? `Synchronisé avec le site : ${pluriel(o.lecons, 'séance')}.` : String(o.message || 'La synchronisation n\'a pas abouti.'));
+};
 
 /* Réduit la photo choisie à un carré de 256 px en JPEG, sur l'appareil, avant de l'envoyer. */
 function reduirePhoto(fichier) {
@@ -513,7 +528,7 @@ function vueReglages() {
   const nav = h('nav', { 'aria-label': 'Rubriques' }, RUBRIQUES.map(([k, nom, ic]) => h('button', { class: k === sec ? 'on' : '', type: 'button', 'aria-current': k === sec ? 'page' : null, onclick: () => location.replace('#/reglages/' + k) }, icon(ic), nom)));
   const corps = h('div', { class: 'card stack' });
   const p = S.data.profil || {};
-  const regler = async (patch, message) => { try { S.data.profil = (await api('PUT', '/api/profil', patch)).profil; vueReglages(); toast(message); } catch (e) { toast(e.message); } };
+  const regler = async (patch, message) => { try { S.data.profil = (await api('PUT', '/api/profil', patch)).profil; vueReglages(); toast(message); synchroAuto(); } catch (e) { toast(e.message); } };
   if (sec === 'compte') {
     const nom = h('input', { type: 'text', maxlength: '40', value: p.nom || '', placeholder: 'Votre prénom', 'aria-label': 'Votre prénom', autocomplete: 'given-name' });
     const fichier = h('input', { type: 'file', accept: 'image/*', class: 'sr', tabindex: '-1', 'aria-hidden': 'true', onchange: async ev => {
@@ -527,6 +542,29 @@ function vueReglages() {
         p.photo ? h('button', { class: 'btn petit', type: 'button', text: 'Retirer', onclick: () => regler({ photo: '' }, 'Photo retirée.') }) : null, fichier),
       h('form', { class: 'row', onsubmit: ev => { ev.preventDefault(); regler({ nom: nom.value }, 'Prénom enregistré.'); } }, h('div', { class: 'grow' }, nom), h('button', { class: 'btn primary', type: 'submit', text: 'Enregistrer' })),
       NATIF ? null : h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Se déconnecter', onclick: async () => { try { await api('POST', '/api/deconnexion'); } catch (e) { /* déjà déconnecté */ } S.data = null; showLogin(); } })));
+  } else if (sec === 'site') {
+    let s = {};
+    try { s = JSON.parse(window.MonProfNative.siteInfo()); } catch (e) { /* pas encore réglé */ }
+    const adresse = h('input', { type: 'text', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false', value: s.adresse || '', placeholder: 'https://zima.mon-reseau.ts.net:8443', 'aria-label': 'Adresse du site MonProf' });
+    const code = h('input', { type: 'password', autocomplete: 'off', placeholder: s.code ? 'Code enregistré (laisser vide pour le garder)' : 'Code d\'accès du site', 'aria-label': 'Code d\'accès du site' });
+    const q = new Date(s.quand);
+    const quand = s.quand ? `${pad(q.getDate())}/${pad(q.getMonth() + 1)} à ${pad(q.getHours())}:${pad(q.getMinutes())}` : '';
+    corps.append(h('h2', { class: 'h3', text: 'Site MonProf' }),
+      h('p', { class: 'muted', text: 'Reliez l\'appli à votre site sur le Zima : les séances, les révisions, les points maîtrisés et le profil seront les mêmes des deux côtés.' }),
+      h('form', { class: 'stack', onsubmit: ev => {
+        ev.preventDefault();
+        let r = {};
+        try { r = JSON.parse(window.MonProfNative.siteRegler(adresse.value, code.value)); } catch (e) { r = { ok: false, message: 'Enregistrement impossible.' }; }
+        if (!r.ok) return toast(r.message);
+        vueReglages(); toast('Enregistré. Synchronisation…'); window.MonProfNative.synchroniser(true);
+      } }, adresse, code, h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit', text: 'Enregistrer' }),
+        s.adresse && s.code ? h('button', { class: 'btn', type: 'button', text: 'Synchroniser maintenant', onclick: () => { toast('Synchronisation…'); window.MonProfNative.synchroniser(true); } }) : null)),
+      quand ? h('p', { class: s.reussie ? 'small muted' : 'small erreur', role: 'status', text: s.reussie ? `Dernière synchronisation réussie le ${quand}.` : `Dernier essai le ${quand} : ${s.message || 'sans succès'}` }) : null,
+      h('p', { class: 'small muted', text: 'Seule une adresse Tailscale en https est acceptée. Le code est gardé dans le coffre du téléphone. La synchronisation se fait à l\'ouverture de l\'appli et après chaque changement.' }),
+      s.adresse ? h('div', { class: 'row' }, h('button', { class: 'btn petit danger', type: 'button', text: 'Oublier ce site', onclick: () => {
+        if (!confirm('Oublier l\'adresse et le code du site ? Les séances restent sur le téléphone et sur le site.')) return;
+        window.MonProfNative.siteOublier(); vueReglages(); toast('Site oublié.');
+      } })) : null);
   } else {
     let i = {};
     if (NATIF) { try { i = JSON.parse(window.MonProfNative.info()); } catch (e) { /* pas d'information de version */ } }
@@ -535,8 +573,8 @@ function vueReglages() {
     const e = S.data.evolution;
     corps.append(h('h2', { class: 'h3', text: 'À propos' }),
       h('p', { class: 'muted', text: 'MonProf suit mes cours d\'anglais à partir des bilans du prof : mon évolution, ce qu\'on a appris, ce qui reste à bosser, et des cartes pour réviser.' }),
-      h('p', { class: 'muted', text: NATIF ? 'Tout reste sur ce téléphone : l\'appli n\'a pas accès à internet.' : 'Les données restent sur le Zima.' }),
-      NATIF ? h('p', { class: 'muted', text: 'Une seule permission : le micro, pour « Répéter à voix haute ». Il ne sert que pendant que vous répétez, la reconnaissance se fait sur le téléphone, et rien n\'est enregistré.' }) : null,
+      h('p', { class: 'muted', text: NATIF ? 'Tout reste sur ce téléphone. Le réseau ne sert qu\'à synchroniser avec votre site, si vous l\'avez réglé dans « Site », en https par Tailscale.' : 'Les données restent sur le Zima. L\'appli Android peut s\'y relier (Réglages, « Site »).' }),
+      NATIF ? h('p', { class: 'muted', text: 'Le micro ne sert que pour « Répéter à voix haute », pendant que vous répétez ; la reconnaissance se fait sur le téléphone, et rien n\'est enregistré.' }) : null,
       h('table', { class: 'ref' }, h('tbody', {},
         [[NATIF ? 'Version de l\'appli' : 'Site, construction n°', NATIF ? i.version : V.loaded], ['Mise à jour', maj], ['Séances', e.lecons], ['Cartes de révision', e.cartes]]
           .filter(x => x[1] !== '' && x[1] != null).map(([a, b]) => h('tr', {}, h('td', { text: a }), h('td', { text: String(b) }))))),

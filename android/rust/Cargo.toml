@@ -13,6 +13,8 @@ crate-type = ["cdylib"]
 monprof-coeur = { path = "../../coeur" }
 jni = { version = "=0.21.1", default-features = false }
 serde_json = "=1.0.140"
+# Synchronisation avec le site : HTTPS seulement (rustls, autorités de certification embarquées)
+ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
 
 [profile.release]
 opt-level = "s"

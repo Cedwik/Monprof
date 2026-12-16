@@ -22,6 +22,9 @@ pub struct Etat {
     pub du: String,
     pub ok: u32,
     pub ko: u32,
+    /// moment de la dernière réponse (pour la synchronisation : la plus récente gagne)
+    #[serde(default)]
+    pub m: i64,
 }
 
 /// Choix fait à la main sur un point faible (prioritaire tant qu'aucune leçon plus récente n'en reparle).
@@ -29,6 +32,8 @@ pub struct Etat {
 pub struct Choix {
     pub acquis: bool,
     pub date: String,
+    #[serde(default)]
+    pub m: i64,
 }
 
 /// Profil : le prénom et la photo affichés dans le menu (entrée des réglages).
@@ -39,6 +44,8 @@ pub struct Profil {
     /// image JPEG réduite par l'appareil, en « data:image/jpeg;base64,… » ; vide = initiale du prénom
     #[serde(default)]
     pub photo: String,
+    #[serde(default)]
+    pub m: i64,
 }
 
 const PHOTO_MAX: usize = 160_000;
@@ -51,6 +58,8 @@ fn photo_valide(p: &str) -> bool {
 pub struct Data {
     dir: PathBuf,
     pub profil: Profil,
+    /// séances supprimées (identité → moment), pour qu'une synchronisation ne les fasse pas revenir
+    pub supprimees: HashMap<String, i64>,
     pub lecons: Vec<Lecon>,
     pub cartes: HashMap<String, Etat>,
     pub choix: HashMap<String, Choix>,
@@ -96,6 +105,7 @@ impl Data {
             cartes: read_json(&dir.join("cartes.json")).unwrap_or_default(),
             choix: read_json(&dir.join("points.json")).unwrap_or_default(),
             profil: read_json(&dir.join("profil.json")).unwrap_or_default(),
+            supprimees: read_json(&dir.join("supprimees.json")).unwrap_or_default(),
         };
         if !photo_valide(&d.profil.photo) {
             d.profil.photo.clear();
@@ -108,7 +118,8 @@ impl Data {
     }
 
     /// Change le prénom et/ou la photo (photo vide = la retirer).
-    pub fn regler_profil(&mut self, nom: Option<&str>, photo: Option<&str>) -> Result<(), String> {
+    pub fn regler_profil(&mut self, nom: Option<&str>, photo: Option<&str>, maintenant: i64) -> Result<(), String> {
+        self.profil.m = maintenant;
         if let Some(p) = photo {
             if !photo_valide(p) {
                 return Err("Cette photo n'est pas acceptée (image JPEG réduite attendue).".into());
@@ -144,6 +155,9 @@ impl Data {
             return Err("Trop de leçons enregistrées.".into());
         }
         l.ajout = maintenant;
+        if self.supprimees.remove(&l.cle_seance()).is_some() {
+            self.ecrire("supprimees.json", &self.supprimees)?;
+        }
         let remplace = pos.is_some();
         match pos {
             Some(i) => {
@@ -160,14 +174,111 @@ impl Data {
         Ok((l.id, remplace))
     }
 
-    pub fn supprimer(&mut self, id: i64) -> Result<bool, String> {
-        let avant = self.lecons.len();
-        self.lecons.retain(|l| l.id != id);
-        if self.lecons.len() == avant {
-            return Ok(false);
-        }
+    pub fn supprimer(&mut self, id: i64, maintenant: i64) -> Result<bool, String> {
+        let Some(pos) = self.lecons.iter().position(|l| l.id == id) else { return Ok(false) };
+        let l = self.lecons.remove(pos);
+        self.supprimees.insert(l.cle_seance(), maintenant.max(l.ajout + 1));
+        self.ecrire("supprimees.json", &self.supprimees)?;
         self.ecrire("lecons.json", &self.lecons)?;
         Ok(true)
+    }
+
+    // ---------- Synchronisation entre le téléphone et le site ----------
+
+    /// Tout ce qui se synchronise, tel quel.
+    pub fn etat_synchro(&self) -> Value {
+        json!({ "format": "monprof-synchro", "version": 1, "lecons": self.lecons, "cartes": self.cartes, "points": self.choix, "profil": self.profil, "supprimees": self.supprimees })
+    }
+
+    /// Fusionne l'état d'un autre appareil dans celui-ci. Chaque élément est vérifié avant d'être pris.
+    /// Règle : pour une même séance, carte, point ou profil, la version la plus récente gagne ; une suppression
+    /// plus récente que la séance l'emporte. Fusionner deux fois, ou dans l'autre sens, donne le même résultat.
+    pub fn fusionner(&mut self, v: &Value) -> Result<Value, String> {
+        if v["format"] != "monprof-synchro" || v["version"] != 1 {
+            return Err("Ce n'est pas un état MonProf que cette version sait lire.".into());
+        }
+        let hex = |k: &str| k.len() == 20 && k.bytes().all(|c| c.is_ascii_hexdigit());
+        let (mut recues, mut retirees) = (0, 0);
+
+        // suppressions connues de l'autre appareil
+        if let Some(o) = v["supprimees"].as_object() {
+            for (k, m) in o.iter().take(LECONS_MAX) {
+                if k.len() <= 400 {
+                    let m = m.as_i64().unwrap_or(0).max(0);
+                    let e = self.supprimees.entry(k.clone()).or_insert(0);
+                    *e = (*e).max(m);
+                }
+            }
+        }
+        // séances
+        for brut in v["lecons"].as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().take(LECONS_MAX) {
+            let Some(mut l) = serde_json::from_value::<Lecon>(brut.clone()).ok().and_then(|l| l.assainie()) else { continue };
+            let k = l.cle_seance();
+            if self.supprimees.get(&k).is_some_and(|m| *m > l.ajout) {
+                continue;
+            }
+            match self.lecons.iter().position(|x| x.cle_seance() == k) {
+                Some(i) if l.ajout > self.lecons[i].ajout => {
+                    l.id = self.lecons[i].id;
+                    self.lecons[i] = l;
+                    recues += 1;
+                }
+                Some(_) => {}
+                None if self.lecons.len() < LECONS_MAX => {
+                    if l.id == 0 || self.lecons.iter().any(|x| x.id == l.id) {
+                        l.id = self.lecons.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+                    }
+                    self.lecons.push(l);
+                    recues += 1;
+                }
+                None => {}
+            }
+        }
+        let avant = self.lecons.len();
+        let sup = &self.supprimees;
+        self.lecons.retain(|l| !sup.get(&l.cle_seance()).is_some_and(|m| *m > l.ajout));
+        retirees += avant - self.lecons.len();
+        // une séance revenue plus récente que sa suppression annule la suppression
+        let vivantes: HashMap<String, i64> = self.lecons.iter().map(|l| (l.cle_seance(), l.ajout)).collect();
+        self.supprimees.retain(|k, m| vivantes.get(k).is_none_or(|a| *m > *a));
+        self.trier();
+
+        // cartes de révision
+        if let Some(o) = v["cartes"].as_object() {
+            for (k, e) in o.iter().take(50_000) {
+                let Ok(e) = serde_json::from_value::<Etat>(e.clone()) else { continue };
+                if !hex(k) || e.b > 5 || dates::parse(&e.du).is_none() || e.m < 0 {
+                    continue;
+                }
+                if self.cartes.get(k).is_none_or(|ici| e.m > ici.m) {
+                    self.cartes.insert(k.clone(), e);
+                }
+            }
+        }
+        // points « je le maîtrise »
+        if let Some(o) = v["points"].as_object() {
+            for (k, c) in o.iter().take(50_000) {
+                let Ok(c) = serde_json::from_value::<Choix>(c.clone()) else { continue };
+                if !hex(k) || dates::parse(&c.date).is_none() || c.m < 0 {
+                    continue;
+                }
+                if self.choix.get(k).is_none_or(|ici| c.m > ici.m) {
+                    self.choix.insert(k.clone(), c);
+                }
+            }
+        }
+        // profil
+        if let Ok(p) = serde_json::from_value::<Profil>(v["profil"].clone()) {
+            if p.m > self.profil.m && photo_valide(&p.photo) {
+                self.profil = Profil { nom: crate::bilan::propre(&p.nom, 40), photo: p.photo, m: p.m };
+            }
+        }
+        self.ecrire("supprimees.json", &self.supprimees)?;
+        self.ecrire("lecons.json", &self.lecons)?;
+        self.ecrire("cartes.json", &self.cartes)?;
+        self.ecrire("points.json", &self.choix)?;
+        self.ecrire("profil.json", &self.profil)?;
+        Ok(json!({ "recues": recues, "retirees": retirees, "lecons": self.lecons.len() }))
     }
 
     // ---------- Points faibles ----------
@@ -214,11 +325,11 @@ impl Data {
         out.into_iter().map(|x| x.4).collect()
     }
 
-    pub fn choisir(&mut self, k: &str, acquis: bool, jour: &str) -> Result<(), String> {
+    pub fn choisir(&mut self, k: &str, acquis: bool, jour: &str, maintenant: i64) -> Result<(), String> {
         if !self.points().iter().any(|p| p["cle"] == k) {
             return Err("Point introuvable.".into());
         }
-        self.choix.insert(k.to_string(), Choix { acquis, date: jour.to_string() });
+        self.choix.insert(k.to_string(), Choix { acquis, date: jour.to_string(), m: maintenant });
         self.ecrire("points.json", &self.choix)
     }
 
@@ -279,12 +390,13 @@ impl Data {
         json!({ "cartes": cartes, "dues": total, "total": toutes.len() })
     }
 
-    pub fn repondre(&mut self, k: &str, ok: bool, jour: &str) -> Result<Value, String> {
+    pub fn repondre(&mut self, k: &str, ok: bool, jour: &str, maintenant: i64) -> Result<Value, String> {
         let j = dates::parse(jour).ok_or("Jour illisible.")?;
         if !self.liste_cartes().iter().any(|c| c.cle == k) {
             return Err("Carte introuvable.".into());
         }
         let e = self.cartes.entry(k.to_string()).or_default();
+        e.m = maintenant;
         if ok {
             e.b = (e.b + 1).min(5);
             e.ok = e.ok.saturating_add(1);
@@ -376,25 +488,109 @@ mod tests {
         assert_eq!(p[0]["vus"][1]["constat"], "encore");
         // à la main : acquis (rangé après), puis une séance plus récente le remet à bosser
         let k = p[0]["cle"].as_str().unwrap().to_string();
-        d.choisir(&k, true, "2026-12-09").unwrap();
+        d.choisir(&k, true, "2026-12-09", 1).unwrap();
         let p = d.points();
         assert_eq!((p[1]["cle"].as_str(), p[1]["acquis"].as_bool(), p[1]["acquisLe"].as_str()), (Some(k.as_str()), Some(true), Some("2026-12-09")));
         d.ajouter(bilan("2026-12-10", 3, r#""a_bosser":[{"point":"Depends on"}]"#), 3, 0).unwrap();
         assert_eq!(d.points().iter().find(|x| x["cle"] == k.as_str()).unwrap()["acquis"], false);
-        assert!(d.choisir("inconnu", true, "2026-12-10").is_err());
+        assert!(d.choisir("inconnu", true, "2026-12-10", 1).is_err());
+    }
+
+    fn data2(nom: &str) -> Data {
+        let dir = std::env::temp_dir().join(format!("monprof-test-{}-{:?}-{nom}", std::process::id(), std::thread::current().id()));
+        let _ = fs::remove_dir_all(&dir);
+        Data::load(&dir)
+    }
+
+    /// Un échange complet : le téléphone envoie, le site fusionne et répond, le téléphone fusionne la réponse.
+    fn echange(tel: &mut Data, site: &mut Data) {
+        site.fusionner(&tel.etat_synchro()).unwrap();
+        tel.fusionner(&site.etat_synchro()).unwrap();
+    }
+
+    fn pareils(a: &Data, b: &Data) -> bool {
+        let net = |d: &Data| {
+            let mut v = d.etat_synchro();
+            for l in v["lecons"].as_array_mut().unwrap() {
+                l["id"] = json!(0); // les numéros internes peuvent différer d'un appareil à l'autre
+            }
+            v
+        };
+        net(a) == net(b)
+    }
+
+    #[test]
+    fn synchro_les_deux_cotes_finissent_pareils() {
+        let (mut tel, mut site) = (data2("tel"), data2("site"));
+        tel.ajouter(bilan("2026-12-01", 1, r#""revisions":[{"fr":"a","en":"b"}],"a_bosser":[{"point":"Depends on"}]"#), 10, 100).unwrap();
+        site.ajouter(bilan("2026-12-08", 2, r#""revisions":[{"fr":"c","en":"d"}]"#), 10, 200).unwrap(); // même numéro interne des deux côtés
+        echange(&mut tel, &mut site);
+        assert_eq!((tel.lecons.len(), site.lecons.len()), (2, 2));
+        assert!(pareils(&tel, &site));
+        assert_ne!(tel.lecons[0].id, tel.lecons[1].id);
+
+        // révision faite sur le téléphone, puis plus tard sur le site : la plus récente gagne des deux côtés
+        let carte = tel.a_revoir("2026-12-09", 20)["cartes"][0]["cle"].as_str().unwrap().to_string();
+        tel.repondre(&carte, true, "2026-12-09", 300).unwrap();
+        site.repondre(&carte, false, "2026-12-09", 400).unwrap();
+        let point = tel.points()[0]["cle"].as_str().unwrap().to_string();
+        tel.choisir(&point, true, "2026-12-09", 500).unwrap();
+        tel.regler_profil(Some("Cédric"), None, 600).unwrap();
+        echange(&mut tel, &mut site);
+        assert!(pareils(&tel, &site));
+        assert_eq!((tel.cartes[&carte].b, site.cartes[&carte].ko), (0, 1));
+        assert_eq!((site.points()[0]["acquis"].as_bool(), site.profil.nom.as_str()), (Some(true), "Cédric"));
+
+        // suppression sur le site : elle arrive sur le téléphone et ne revient pas
+        let id = site.lecons[0].id;
+        site.supprimer(id, 700).unwrap();
+        echange(&mut tel, &mut site);
+        assert_eq!((tel.lecons.len(), site.lecons.len()), (1, 1));
+        echange(&mut tel, &mut site);
+        assert_eq!(tel.lecons.len(), 1);
+        // le même bilan rouvert plus tard : la séance revient partout
+        tel.ajouter(bilan("2026-12-01", 1, r#""revisions":[{"fr":"a","en":"b"}]"#), 99, 800).unwrap();
+        echange(&mut tel, &mut site);
+        assert_eq!((tel.lecons.len(), site.lecons.len()), (2, 2));
+        assert!(pareils(&tel, &site) && site.supprimees.is_empty());
+        // bilan corrigé sur le site (même séance, plus récent) : remplace celui du téléphone
+        site.ajouter(bilan("2026-12-08", 2, r#""revisions":[{"fr":"corrigé","en":"fixed"}]"#), 77, 900).unwrap();
+        echange(&mut tel, &mut site);
+        assert_eq!(tel.lecons[1].revisions[0].en, "fixed");
+        assert!(pareils(&tel, &site));
+    }
+
+    #[test]
+    fn synchro_refuse_ce_qui_est_douteux() {
+        let mut d = data();
+        assert!(d.fusionner(&json!({"format": "autre", "version": 1})).is_err());
+        assert!(d.fusionner(&json!({"format": "monprof-synchro", "version": 2})).is_err());
+        let r = d.fusionner(&json!({"format": "monprof-synchro", "version": 1,
+            "lecons": [{"date": "pas une date", "themes": []}, 7, {"date": "2026-12-01", "numero": 1, "ajout": 5, "commentaire": "a\u{0}b", "niveau": "zz",
+                "appris": [{"type": "<script>", "en": "x"}, {"type": "grammaire"}], "a_bosser": [{"sujet": "", "priorite": 0}]}],
+            "cartes": {"pas-hex": {"b": 1, "du": "2026-12-01", "ok": 0, "ko": 0, "m": 5}, "aaaaaaaaaaaaaaaaaaaa": {"b": 9, "du": "2026-12-01", "ok": 0, "ko": 0, "m": 5},
+                "bbbbbbbbbbbbbbbbbbbb": {"b": 2, "du": "demain", "ok": 0, "ko": 0, "m": 5}, "cccccccccccccccccccc": {"b": 2, "du": "2026-12-03", "ok": 1, "ko": 0, "m": 5}},
+            "points": {"dddddddddddddddddddd": {"acquis": true, "date": "nope", "m": 3}},
+            "profil": {"nom": "x", "photo": "javascript:alert(1)", "m": 99},
+            "supprimees": "non"})).unwrap();
+        assert_eq!(r["recues"], 1);
+        let l = &d.lecons[0];
+        assert_eq!((l.commentaire.as_str(), l.niveau.as_str(), l.appris.len(), l.appris[0].genre.as_str(), l.a_bosser.len()), ("a b", "", 1, "autre", 0));
+        assert_eq!(d.cartes.keys().collect::<Vec<_>>(), vec!["cccccccccccccccccccc"]);
+        assert!(d.choix.is_empty() && d.profil.nom.is_empty() && d.profil.photo.is_empty());
     }
 
     #[test]
     fn profil() {
         let mut d = data();
         let photo = format!("data:image/jpeg;base64,{}", "A".repeat(200));
-        d.regler_profil(Some("  Cédric\u{0}  "), Some(&photo)).unwrap();
+        d.regler_profil(Some("  Cédric\u{0}  "), Some(&photo), 1).unwrap();
         assert_eq!((d.profil.nom.as_str(), d.profil.photo.len()), ("Cédric", photo.len()));
         for mauvaise in ["data:image/svg+xml;base64,AAAA", "https://exemple.invalid/x.jpg", "data:image/jpeg;base64,<script>", &format!("data:image/jpeg;base64,{}", "A".repeat(PHOTO_MAX))] {
-            assert!(d.regler_profil(None, Some(mauvaise)).is_err());
+            assert!(d.regler_profil(None, Some(mauvaise), 1).is_err());
         }
         assert_eq!(d.profil.photo, photo); // une photo refusée ne remplace pas l'ancienne
-        d.regler_profil(None, Some("")).unwrap();
+        d.regler_profil(None, Some(""), 1).unwrap();
         assert!(d.profil.photo.is_empty() && d.profil.nom == "Cédric");
         assert_eq!(Data::load(d.dir()).profil.nom, "Cédric");
         assert_eq!(d.tout("2026-12-16")["profil"]["nom"], "Cédric");
@@ -407,8 +603,8 @@ mod tests {
         let (b, r2) = d.ajouter(bilan("2026-12-01", 1, r#""revisions":[{"fr":"c","en":"d"}]"#), 8, 0).unwrap();
         let (c, r3) = d.ajouter(bilan("2026-12-01", 2, r#""revisions":[{"fr":"e","en":"f"}]"#), 9, 0).unwrap();
         assert_eq!((a, r1, b, r2, c, r3, d.lecons.len()), (7, false, 7, true, 9, false, 2));
-        assert!(d.supprimer(7).unwrap());
-        assert!(!d.supprimer(7).unwrap());
+        assert!(d.supprimer(7, 5).unwrap());
+        assert!(!d.supprimer(7, 5).unwrap());
     }
 
     #[test]
@@ -420,20 +616,20 @@ mod tests {
         assert_eq!(r["cartes"][0]["phrase"], true); // les phrases du prof passent avant les mots
         let phrase = r["cartes"][0]["cle"].as_str().unwrap().to_string();
         let mot = r["cartes"][1]["cle"].as_str().unwrap().to_string();
-        assert_eq!(d.repondre(&mot, true, "2026-12-01").unwrap()["du"], "2026-12-02");
-        assert_eq!(d.repondre(&phrase, false, "2026-12-01").unwrap()["du"], "2026-12-01");
+        assert_eq!(d.repondre(&mot, true, "2026-12-01", 1).unwrap()["du"], "2026-12-02");
+        assert_eq!(d.repondre(&phrase, false, "2026-12-01", 1).unwrap()["du"], "2026-12-01");
         assert_eq!(d.a_revoir("2026-12-01", 20)["dues"], 1);
-        assert_eq!(d.repondre(&mot, true, "2026-12-02").unwrap()["du"], "2026-12-05");
+        assert_eq!(d.repondre(&mot, true, "2026-12-02", 1).unwrap()["du"], "2026-12-05");
         assert_eq!(d.a_revoir("2026-12-05", 20)["cartes"][0]["cle"], phrase.as_str()); // la ratée en premier
         for (jour, du) in [("2026-12-05", "2026-12-12"), ("2026-12-12", "2026-12-26"), ("2026-12-26", "2027-01-25"), ("2027-01-25", "2027-02-24")] {
-            assert_eq!(d.repondre(&mot, true, jour).unwrap()["du"], du);
+            assert_eq!(d.repondre(&mot, true, jour, 1).unwrap()["du"], du);
         }
-        assert!(d.repondre("inconnue", true, "2026-12-01").is_err());
-        assert!(d.repondre(&mot, true, "demain").is_err());
+        assert!(d.repondre("inconnue", true, "2026-12-01", 1).is_err());
+        assert!(d.repondre(&mot, true, "demain", 1).is_err());
         let t = d.tout("2027-01-26");
         assert_eq!((t["evolution"]["cartes"].as_u64(), t["evolution"]["sues"].as_u64(), t["evolution"]["dues"].as_u64()), (Some(2), Some(1), Some(1)));
         // séance supprimée : ses cartes disparaissent
-        d.supprimer(1).unwrap();
+        d.supprimer(1, 5).unwrap();
         assert_eq!(d.a_revoir("2030-01-01", 20)["total"], 0);
     }
 

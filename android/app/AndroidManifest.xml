@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MonProf : pas d'internet ; l'appli ne lit que les fichiers qu'on lui ouvre. -->
+<!-- MonProf : l'appli ne lit que les fichiers qu'on lui ouvre. Deux permissions, expliquées ci-dessous. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.monprof.app">
-    <!-- Seule permission : le micro, pour le mode « Répéter ». Demandée au premier usage, utilisée seulement pendant qu'on répète ; rien n'est enregistré. -->
+    <!-- Réseau : uniquement pour synchroniser avec le site MonProf, si on l'a réglé. L'échange est fait par le cœur Rust,
+         en HTTPS, vers une adresse Tailscale (…​.ts.net) ; toute autre adresse est refusée. La page de l'appli ne joint aucune adresse. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Micro : pour le mode « Répéter ». Demandée au premier usage, utilisée seulement pendant qu'on répète ; rien n'est enregistré. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Pour trouver la voix et la reconnaissance vocale du téléphone -->
