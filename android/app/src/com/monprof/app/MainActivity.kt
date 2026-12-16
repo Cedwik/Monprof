@@ -12,6 +12,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     private var voix: TextToSpeech? = null
     private var voixPrete = false
     private var oreille: SpeechRecognizer? = null
+    private var retourPhoto: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +55,21 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             saveFormData = false
         }
-        web.webChromeClient = WebChromeClient() // boîtes de confirmation de la page
+        web.webChromeClient = object : WebChromeClient() { // boîtes de confirmation de la page, et choix de la photo de profil
+            override fun onShowFileChooser(view: WebView, retour: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                retourPhoto?.onReceiveValue(null)
+                retourPhoto = retour
+                val choix = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                return try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(choix, CHOIX_PHOTO)
+                    true
+                } catch (e: Exception) {
+                    retourPhoto = null
+                    false
+                }
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             // La page ne sort jamais de l'appli.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -188,6 +204,12 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == CHOIX_FICHIER && resultCode == RESULT_OK) data?.data?.let { lire(it) }
+        if (requestCode == CHOIX_PHOTO) {
+            // la page reçoit l'image choisie (ou rien), la réduit elle-même, puis la confie au cœur qui la vérifie
+            val uri = data?.data?.takeIf { resultCode == RESULT_OK && it.scheme == "content" }
+            retourPhoto?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+            retourPhoto = null
+        }
     }
 
     /** Un bilan ouvert ou partagé depuis une autre appli (Fichiers, Gmail, Claude…). */
@@ -289,9 +311,10 @@ class MainActivity : Activity() {
         const val HOTE = "monprof.invalid"
         const val CHOIX_FICHIER = 1
         const val DEMANDE_MICRO = 2
+        const val CHOIX_PHOTO = 3
         const val PHRASE_MAX = 300
         const val TAILLE_MAX = 200 * 1024
         val NOM_SUR = Regex("[A-Za-z0-9._-]{1,80}")
-        const val CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        const val CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
 }

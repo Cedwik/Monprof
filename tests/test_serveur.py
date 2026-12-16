@@ -117,6 +117,20 @@ check("carte ratée : aujourd'hui", j == {"boite": 0, "du": "2026-12-16"})
 j = call("GET", "/api/revision?jour=2026-12-16", cookie=C)[1]
 check("ratée en premier, sue partie", j["dues"] == 5 and j["cartes"][0]["cle"] == c1)
 
+# --- Profil : prénom et photo du menu ---
+PHOTO = "data:image/jpeg;base64," + "A" * 400
+st, j, _, _ = call("PUT", "/api/profil", {"nom": "  Cédric  ", "photo": PHOTO}, cookie=C)
+check("profil enregistré", st == 200 and j["profil"] == {"nom": "Cédric", "photo": PHOTO})
+check("profil rendu avec le reste", call("GET", "/api/tout?jour=2026-12-16", cookie=C)[1]["profil"]["nom"] == "Cédric")
+for mauvaise in ["data:image/svg+xml;base64," + "A" * 400, "javascript:alert(1)", "https://exemple.invalid/a.jpg", "data:image/jpeg;base64,\"><script>", "data:image/jpeg;base64," + "A" * 200000]:
+    check("photo refusée " + mauvaise[:28], call("PUT", "/api/profil", {"photo": mauvaise}, cookie=C)[0] == 400)
+check("photo pas une chaîne", call("PUT", "/api/profil", {"photo": 3}, cookie=C)[0] == 400)
+check("photo refusée : l'ancienne reste", call("GET", "/api/tout?jour=2026-12-16", cookie=C)[1]["profil"]["photo"] == PHOTO)
+st, j, _, _ = call("PUT", "/api/profil", {"photo": ""}, cookie=C)
+check("photo retirée, prénom gardé", j["profil"] == {"nom": "Cédric", "photo": ""})
+check("prénom plafonné à 40", len(call("PUT", "/api/profil", {"nom": "x" * 500}, cookie=C)[1]["profil"]["nom"]) == 40)
+check("profil sans connexion", call("PUT", "/api/profil", {"nom": "x"})[0] == 401)
+
 # --- Répéter : toutes les cartes, comparaison mot par mot ---
 st, j, _, _ = call("GET", "/api/cartes", cookie=C)
 check("toutes les cartes, phrases d'abord", st == 200 and len(j["cartes"]) == 6 and j["cartes"][0]["phrase"] is True and j["cartes"][-1]["phrase"] is False)

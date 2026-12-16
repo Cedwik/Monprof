@@ -31,8 +31,26 @@ pub struct Choix {
     pub date: String,
 }
 
+/// Profil : le prénom et la photo affichés dans le menu (entrée des réglages).
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Profil {
+    #[serde(default)]
+    pub nom: String,
+    /// image JPEG réduite par l'appareil, en « data:image/jpeg;base64,… » ; vide = initiale du prénom
+    #[serde(default)]
+    pub photo: String,
+}
+
+const PHOTO_MAX: usize = 160_000;
+const PHOTO_DEBUT: &str = "data:image/jpeg;base64,";
+
+fn photo_valide(p: &str) -> bool {
+    p.is_empty() || (p.len() <= PHOTO_MAX && p.strip_prefix(PHOTO_DEBUT).is_some_and(|b| b.len() > 100 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/' || c == b'=')))
+}
+
 pub struct Data {
     dir: PathBuf,
+    pub profil: Profil,
     pub lecons: Vec<Lecon>,
     pub cartes: HashMap<String, Etat>,
     pub choix: HashMap<String, Choix>,
@@ -77,11 +95,30 @@ impl Data {
             lecons: read_json(&dir.join("lecons.json")).unwrap_or_default(),
             cartes: read_json(&dir.join("cartes.json")).unwrap_or_default(),
             choix: read_json(&dir.join("points.json")).unwrap_or_default(),
+            profil: read_json(&dir.join("profil.json")).unwrap_or_default(),
         };
+        if !photo_valide(&d.profil.photo) {
+            d.profil.photo.clear();
+        }
+        d.profil.nom = crate::bilan::propre(&d.profil.nom, 40);
         // un fichier modifié à la main ne doit pas faire planter les calculs
         d.lecons.retain(|l| dates::parse(&l.date).is_some());
         d.trier();
         d
+    }
+
+    /// Change le prénom et/ou la photo (photo vide = la retirer).
+    pub fn regler_profil(&mut self, nom: Option<&str>, photo: Option<&str>) -> Result<(), String> {
+        if let Some(p) = photo {
+            if !photo_valide(p) {
+                return Err("Cette photo n'est pas acceptée (image JPEG réduite attendue).".into());
+            }
+            self.profil.photo = p.to_string();
+        }
+        if let Some(n) = nom {
+            self.profil.nom = crate::bilan::propre(n, 40);
+        }
+        self.ecrire("profil.json", &self.profil)
     }
 
     pub fn dir(&self) -> &Path {
@@ -299,6 +336,7 @@ impl Data {
         json!({
             "lecons": self.lecons,
             "points": points,
+            "profil": self.profil,
             "evolution": {
                 "lecons": self.lecons.len(),
                 "niveau": niveau, "niveaux": niveaux,
@@ -344,6 +382,22 @@ mod tests {
         d.ajouter(bilan("2026-12-10", 3, r#""a_bosser":[{"point":"Depends on"}]"#), 3, 0).unwrap();
         assert_eq!(d.points().iter().find(|x| x["cle"] == k.as_str()).unwrap()["acquis"], false);
         assert!(d.choisir("inconnu", true, "2026-12-10").is_err());
+    }
+
+    #[test]
+    fn profil() {
+        let mut d = data();
+        let photo = format!("data:image/jpeg;base64,{}", "A".repeat(200));
+        d.regler_profil(Some("  Cédric\u{0}  "), Some(&photo)).unwrap();
+        assert_eq!((d.profil.nom.as_str(), d.profil.photo.len()), ("Cédric", photo.len()));
+        for mauvaise in ["data:image/svg+xml;base64,AAAA", "https://exemple.invalid/x.jpg", "data:image/jpeg;base64,<script>", &format!("data:image/jpeg;base64,{}", "A".repeat(PHOTO_MAX))] {
+            assert!(d.regler_profil(None, Some(mauvaise)).is_err());
+        }
+        assert_eq!(d.profil.photo, photo); // une photo refusée ne remplace pas l'ancienne
+        d.regler_profil(None, Some("")).unwrap();
+        assert!(d.profil.photo.is_empty() && d.profil.nom == "Cédric");
+        assert_eq!(Data::load(d.dir()).profil.nom, "Cédric");
+        assert_eq!(d.tout("2026-12-16")["profil"]["nom"], "Cédric");
     }
 
     #[test]

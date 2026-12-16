@@ -2,7 +2,7 @@
 # Fabrique l'APK de MonProf (lancé par GitHub Actions). Besoin : Android SDK et NDK, kotlinc, Rust avec la cible aarch64-linux-android.
 # Signature : seulement si KS_FILE et KS_PASS sont donnés par l'environnement (la clé n'est jamais dans le dépôt, il est public).
 set -euo pipefail
-VC=2; VN=0.2
+VC=3; VN=0.3
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:?ANDROID_HOME manquant}
 NDK=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:?NDK manquant}}

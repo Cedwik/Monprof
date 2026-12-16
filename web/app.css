@@ -26,9 +26,13 @@ h1, h2, h3, p { margin: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- Ossature ---------- */
-.shell { max-width: 920px; margin: 0 auto; padding: 0 16px calc(var(--nav-h) + 48px + env(safe-area-inset-bottom)); }
+.shell { max-width: 1080px; margin: 0 auto; padding: 0 16px calc(var(--nav-h) + 48px + env(safe-area-inset-bottom)); }
 .top { display: flex; align-items: center; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 0 12px; }
-.top h1 { flex: 1; min-width: 0; font-size: 24px; line-height: 1.2; overflow-wrap: anywhere; }
+.top .label { flex: 1; min-width: 0; }
+.label { font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--acc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.title { font-size: 28px; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: var(--acc); color: var(--on-acc); display: grid; place-items: center; font-weight: 800; font-size: 17px; flex: none; }
+.avatar.grand { width: 72px; height: 72px; font-size: 30px; }
 .icon-btn { width: 48px; height: 48px; border-radius: 50%; border: 0; background: transparent; color: var(--acc); display: inline-grid; place-items: center; cursor: pointer; flex: none; text-decoration: none; }
 .icon-btn:hover { background: var(--acc-light); }
 svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -43,6 +47,25 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .nav .plus { flex: none; width: 52px; height: 52px; border-radius: 50%; background: var(--acc); color: var(--on-acc); display: grid; place-items: center; margin: 0 2px; }
 .nav .plus svg { width: 26px; height: 26px; }
 .nav .pastille { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--rouge); color: var(--card); font-size: 11px; line-height: 18px; text-align: center; }
+
+/* Sur grand écran, les onglets passent en haut, comme sur les autres sites */
+@media (min-width: 861px) {
+  .shell { padding-bottom: 60px; }
+  .nav { position: sticky; top: 10px; bottom: auto; left: auto; transform: none; margin: 0 auto 18px; }
+  .toast { bottom: 30px; }
+}
+
+/* Réglages : rubriques à gauche (en ligne sur téléphone), comme sur les autres sites */
+.settings { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 861px) { .settings { grid-template-columns: 230px minmax(0, 1fr); align-items: start; } }
+.settings nav { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+@media (min-width: 861px) { .settings nav { flex-direction: column; position: sticky; top: 90px; } }
+.settings nav button { display: flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 10px 14px; border-radius: 12px; cursor: pointer; font-weight: 600; color: var(--sub); white-space: nowrap; min-height: 44px; }
+.settings nav button.on { background: var(--card); color: var(--acc); }
+table.ref { width: 100%; border-collapse: collapse; }
+table.ref td { padding: 10px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.ref tr:last-child td { border-bottom: 0; }
+table.ref td:last-child { text-align: right; font-weight: 700; color: var(--acc); white-space: nowrap; padding-left: 12px; }
 
 /* ---------- Éléments ---------- */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-m); padding: 16px; }
@@ -155,5 +178,4 @@ details > summary { cursor: pointer; min-height: 40px; display: flex; align-item
 .ver-badge.dev .dot { background: var(--sub); }
 @keyframes pulse { 50% { opacity: .3; } }
 @media (max-width: 860px) { .ver-badge.ok { display: none; } .ver-badge { bottom: calc(var(--nav-h) + 26px + env(safe-area-inset-bottom)); } }
-@media (max-width: 480px) { .top h1 { font-size: 21px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

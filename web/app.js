@@ -34,6 +34,8 @@ const ICONS = {
   roue: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M16 4v4M8 10v4M18 16v4',
   retour: 'M15 5l-7 7 7 7',
   son: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',
+  personne: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01',
   micro: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4',
 };
 const icon = n => s('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: ICONS[n] }));
@@ -174,6 +176,16 @@ window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer
 
 const TABS = [['', 'Évolution', 'courbe'], ['appris', 'Appris', 'livre'], ['bosser', 'À bosser', 'cible'], ['reviser', 'Réviser', 'cartes']];
 const route = () => location.hash.replace(/^#\/?/, '').split('/')[0];
+const sousRoute = () => location.hash.replace(/^#\/?/, '').split('/')[1] || '';
+
+/** Photo de profil (ou initiale) : entrée des réglages, comme sur les autres sites. */
+function avatar(grand) {
+  const p = (S.data && S.data.profil) || {};
+  const nom = p.nom || 'Moi';
+  const rond = p.photo ? h('img', { class: 'avatar' + (grand ? ' grand' : ''), src: p.photo, alt: '' })
+    : h('span', { class: 'avatar' + (grand ? ' grand' : ''), text: nom.trim()[0].toUpperCase() });
+  return grand ? rond : h('a', { class: 'icon-btn', href: '#/reglages/compte', 'aria-label': `Réglages et compte (${nom})`, title: nom }, rond);
+}
 
 function shell(titre, ...contenu) {
   const r = route();
@@ -186,11 +198,11 @@ function shell(titre, ...contenu) {
   $('#app').replaceChildren(h('div', { class: 'shell' },
     h('header', { class: 'top' },
       secondaire ? h('a', { class: 'icon-btn', href: r === 'repeter' ? '#/reviser' : '#/', 'aria-label': 'Retour' }, icon('retour')) : null,
-      h('h1', { text: titre }),
-      secondaire ? null : h('a', { class: 'icon-btn', href: '#/reglages', 'aria-label': 'Réglages' }, icon('roue'))),
-    h('main', { class: 'stack' }, ...contenu)),
+      h('h1', { class: 'label', text: `MonProf · ${titre}` }),
+      r === 'reglages' ? null : avatar()),
     h('nav', { class: 'nav', 'aria-label': 'Onglets' }, tab(TABS[0]), tab(TABS[1]),
-      h('a', { class: 'plus', href: '#/ajouter', 'aria-label': 'Ajouter un bilan' }, icon('plus')), tab(TABS[2]), tab(TABS[3])));
+      h('a', { class: 'plus', href: '#/ajouter', 'aria-label': 'Ajouter un bilan', title: 'Ajouter un bilan' }, icon('plus')), tab(TABS[2]), tab(TABS[3])),
+    h('main', { class: 'stack' }, ...contenu)));
 }
 
 async function charger() { S.data = await api('GET', '/api/tout?jour=' + today()); }
@@ -479,22 +491,60 @@ function vueAjouter() {
 
 // ---------- Réglages ----------
 
+const RUBRIQUES = [['compte', 'Compte', 'personne'], ['apropos', 'À propos', 'info']];
+
+/* Réduit la photo choisie à un carré de 256 px en JPEG, sur l'appareil, avant de l'envoyer. */
+function reduirePhoto(fichier) {
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(fichier), img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'), cote = Math.min(img.naturalWidth, img.naturalHeight);
+      c.width = c.height = 256;
+      c.getContext('2d').drawImage(img, (img.naturalWidth - cote) / 2, (img.naturalHeight - cote) / 2, cote, cote, 0, 0, 256, 256);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('Cette image est illisible.')); };
+    img.src = url;
+  });
+}
+
 function vueReglages() {
-  let ligne = null;
-  if (NATIF) {
+  const sec = RUBRIQUES.some(x => x[0] === sousRoute()) ? sousRoute() : 'compte';
+  const nav = h('nav', { 'aria-label': 'Rubriques' }, RUBRIQUES.map(([k, nom, ic]) => h('button', { class: k === sec ? 'on' : '', type: 'button', 'aria-current': k === sec ? 'page' : null, onclick: () => location.replace('#/reglages/' + k) }, icon(ic), nom)));
+  const corps = h('div', { class: 'card stack' });
+  const p = S.data.profil || {};
+  const regler = async (patch, message) => { try { S.data.profil = (await api('PUT', '/api/profil', patch)).profil; vueReglages(); toast(message); } catch (e) { toast(e.message); } };
+  if (sec === 'compte') {
+    const nom = h('input', { type: 'text', maxlength: '40', value: p.nom || '', placeholder: 'Votre prénom', 'aria-label': 'Votre prénom', autocomplete: 'given-name' });
+    const fichier = h('input', { type: 'file', accept: 'image/*', class: 'sr', tabindex: '-1', 'aria-hidden': 'true', onchange: async ev => {
+      const f = ev.target.files[0]; ev.target.value = '';
+      if (!f) return;
+      try { await regler({ photo: await reduirePhoto(f) }, 'Photo enregistrée.'); } catch (e) { toast(e.message); }
+    } });
+    corps.append(
+      h('div', { class: 'row' }, avatar(true), h('div', { class: 'grow' }, h('b', { class: 'h3', text: p.nom || 'Moi' }), h('div', { class: 'small muted', text: NATIF ? 'Sur ce téléphone' : 'Entré avec le code d\'accès' }))),
+      h('div', { class: 'row' }, h('button', { class: 'btn petit', type: 'button', text: p.photo ? 'Changer la photo' : 'Ajouter une photo', onclick: () => fichier.click() }),
+        p.photo ? h('button', { class: 'btn petit', type: 'button', text: 'Retirer', onclick: () => regler({ photo: '' }, 'Photo retirée.') }) : null, fichier),
+      h('form', { class: 'row', onsubmit: ev => { ev.preventDefault(); regler({ nom: nom.value }, 'Prénom enregistré.'); } }, h('div', { class: 'grow' }, nom), h('button', { class: 'btn primary', type: 'submit', text: 'Enregistrer' })),
+      NATIF ? null : h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Se déconnecter', onclick: async () => { try { await api('POST', '/api/deconnexion'); } catch (e) { /* déjà déconnecté */ } S.data = null; showLogin(); } })));
+  } else {
     let i = {};
-    try { i = JSON.parse(window.MonProfNative.info()); } catch (e) { /* pas d'information de version */ }
-    const d = new Date(i.date);
-    ligne = h('p', { class: 'small muted version', text: `MonProf ${i.version || ''}` + (i.date && !isNaN(d) ? ` · mise à jour le ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}:${pad(d.getMinutes())}` : '') });
-  }
-  shell('Réglages',
-    NATIF ? null : h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: 'Compte' }),
-      h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Se déconnecter', onclick: async () => { try { await api('POST', '/api/deconnexion'); } catch (e) { /* déjà déconnecté */ } S.data = null; showLogin(); } }))),
-    h('section', { class: 'card stack' }, h('h2', { class: 'h3', text: 'À propos' }),
+    if (NATIF) { try { i = JSON.parse(window.MonProfNative.info()); } catch (e) { /* pas d'information de version */ } }
+    const d = new Date(NATIF ? i.date : V.maj);
+    const maj = !isNaN(d) && (NATIF ? i.date : V.maj) ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+    const e = S.data.evolution;
+    corps.append(h('h2', { class: 'h3', text: 'À propos' }),
       h('p', { class: 'muted', text: 'MonProf suit mes cours d\'anglais à partir des bilans du prof : mon évolution, ce qu\'on a appris, ce qui reste à bosser, et des cartes pour réviser.' }),
       h('p', { class: 'muted', text: NATIF ? 'Tout reste sur ce téléphone : l\'appli n\'a pas accès à internet.' : 'Les données restent sur le Zima.' }),
-      NATIF ? h('p', { class: 'muted', text: 'Une seule permission : le micro, pour « Répéter à voix haute ». Il ne sert que pendant que vous répétez, la reconnaissance se fait sur le téléphone, et rien n\'est enregistré.' }) : null),
-    ligne);
+      NATIF ? h('p', { class: 'muted', text: 'Une seule permission : le micro, pour « Répéter à voix haute ». Il ne sert que pendant que vous répétez, la reconnaissance se fait sur le téléphone, et rien n\'est enregistré.' }) : null,
+      h('table', { class: 'ref' }, h('tbody', {},
+        [[NATIF ? 'Version de l\'appli' : 'Site, construction n°', NATIF ? i.version : V.loaded], ['Mise à jour', maj], ['Séances', e.lecons], ['Cartes de révision', e.cartes]]
+          .filter(x => x[1] !== '' && x[1] != null).map(([a, b]) => h('tr', {}, h('td', { text: a }), h('td', { text: String(b) }))))),
+      NATIF ? null : h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Recharger le site', onclick: () => location.reload() })));
+    if (NATIF) corps.append(h('p', { class: 'small muted version', text: `MonProf ${i.version || ''}${maj ? ` · mise à jour le ${maj}` : ''}` }));
+  }
+  shell('Réglages', h('h2', { class: 'title', text: 'Réglages' }), h('div', { class: 'settings' }, nav, corps));
+  const on = nav.querySelector('.on'); if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - 16;
 }
 
 // ---------- Connexion ----------
